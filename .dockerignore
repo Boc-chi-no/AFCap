@@ -1,0 +1,22 @@
+
+### IDE ###
+.vscode/
+.idea/
+*.code-workspace
+
+### Local data (should not be in image) ###
+/app.ini
+/logs/
+/db-data/
+
+### Generated files (rebuilt in container) ###
+/fs/statik.go
+
+### Docker & env ###
+.env
+.env.template
+docker-compose.yml
+.dockerignore
+
+### Docs & misc ###
+*.md

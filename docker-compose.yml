@@ -1,0 +1,10 @@
+services:
+  afcap:
+    container_name: afcap
+    build: .
+    ports:
+      - "${AFCAP_LISTEN:-0.0.0.0:3322}:3322"
+    volumes:
+      - ./db-data:/app/db-data
+    env_file: .env
+    restart: unless-stopped

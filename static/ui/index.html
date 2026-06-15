@@ -1,0 +1,1543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="color-scheme" content="light dark">
+  <title>AFCap Sentinel - Playground</title>
+  <script>
+    // Initialize theme immediately on the root element to prevent white flash (FOUC)
+    (function() {
+      const savedTheme = localStorage.getItem('theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = savedTheme === 'dark' || (!savedTheme && prefersDark);
+      if (isDark) {
+        document.documentElement.classList.add('dark-theme');
+      }
+      // Set initial background color inline to prevent flash
+      document.documentElement.style.backgroundColor = isDark ? '#0f0f12' : '#f5f5f7';
+      document.documentElement.style.color = isDark ? '#f5f5f7' : '#1d1d1f';
+    })();
+  </script>
+  <link rel="stylesheet" href="./css/dark-theme.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --border: #e2e2e7;
+      --text: #1d1d1f;
+      --text2: #6e6e73;
+      --accent: #6c5ce7;
+      --accent-hover: #5a4bd1;
+      --success: #00b894;
+      --danger: #e17055;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(0,0,0,.06), 0 4px 12px rgba(0,0,0,.04);
+    }
+
+    html {
+      background-color: var(--bg);
+      color: var(--text);
+      transition: background-color 0.3s ease, color 0.3s ease;
+      overflow-x: hidden;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Prevent FOUC by declaring complete dark variables inline */
+    .dark-theme {
+      color-scheme: dark;
+      --bg: #0f0f12;
+      --card: #18181f;
+      --border: #2d2d37;
+      --text: #f5f5f7;
+      --text2: #9a9ab0;
+      --accent: #9b87f5;
+      --accent-hover: #7e69f3;
+      --success: #00b894;
+      --danger: #ff7675;
+      --shadow: 0 4px 24px rgba(0,0,0,.4);
+    }
+
+    /* Apply transition only during manual toggle to prevent load-time flash */
+    html.theme-transition,
+    html.theme-transition *,
+    html.theme-transition body {
+      transition: background-color 0.3s ease, color 0.3s ease !important;
+    }
+
+    /* Header */
+    .header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .header .badge {
+      font-size: 12px;
+      color: var(--text2);
+      background: var(--bg);
+      padding: 3px 10px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Layout */
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 24px 16px;
+      display: grid;
+      grid-template-columns: 1fr 400px;
+      grid-template-rows: auto 1fr;
+      gap: 24px;
+    }
+    .card {
+      overflow-x: hidden;
+    }
+    .container > .card:first-child {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    .container > .right-col {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+    .container > .card-log {
+      grid-column: 1;
+      grid-row: 2;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-log .log-area {
+      flex-grow: 1;
+      max-height: none;
+    }
+
+    /* Mobile responsive layout */
+    @media (max-width: 1280px) {
+      .container {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+        padding: 16px 12px;
+        gap: 16px;
+        max-width: 100%;
+      }
+      .container > * {
+        min-width: 0;
+      }
+      .container > .card:first-child {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .container > .right-col {
+        grid-column: 1;
+        grid-row: 2;
+      }
+      .container > .card-log {
+        grid-column: 1;
+        grid-row: 3;
+      }
+      .card-log .log-area {
+        max-height: 200px;
+      }
+      .header {
+        padding: 12px 16px;
+      }
+      .header h1 {
+        font-size: 16px;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .container {
+        padding: 12px 8px;
+      }
+      .header {
+        padding: 10px 12px;
+        flex-direction: row;
+        align-items: center;
+      }
+      .header h1 {
+        font-size: 15px;
+      }
+      .test-form-box {
+        padding: 16px;
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .card h2 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      word-wrap: break-word;
+    }
+
+    /* Form Elements */
+    label { display: block; font-size: 13px; color: var(--text2); margin-bottom: 6px; font-weight: 500; }
+    .input-row { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+    input[type="text"], input[type="url"], select {
+      width: 100%;
+      padding: 9px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+      transition: border-color .2s;
+      -webkit-appearance: none;
+      -moz-appearance: none;
+      appearance: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    select { cursor: pointer; }
+
+    /* Mobile form adjustments */
+    @media (max-width: 480px) {
+      .card {
+        padding: 16px;
+      }
+      input[type="text"], input[type="url"], select {
+        font-size: 16px; /* Prevent zoom on iOS */
+        padding: 10px 12px;
+      }
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 24px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: all .2s;
+      white-space: nowrap;
+      touch-action: manipulation;
+    }
+    .btn-primary { background: #9b87f580; color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-outline {
+      background: #00b89480;
+      color: #fff;
+      border: 1px solid var(--border);
+    }
+    .btn-outline:hover { background: #07b391; }
+    .btn-sm { padding: 8px 16px; font-size: 13px; }
+    .btn-group {
+      display: flex;
+      gap: 50px;
+      margin-top: 20px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 480px) {
+      .btn {
+        padding: 12px 20px;
+        font-size: 15px;
+      }
+      .btn-group {
+        gap: 20px;
+        flex-direction: column;
+      }
+      .btn-group .btn {
+        width: 100%;
+      }
+    }
+
+    /* Config section */
+    .config-section { margin-bottom: 20px; }
+    .config-section h3 {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .5px;
+      color: var(--text2);
+      margin-bottom: 12px;
+    }
+    .config-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 0;
+      gap: 8px;
+    }
+    .config-row label { margin-bottom: 0; font-size: 13px; flex-shrink: 0; }
+    .config-row select {
+      width: 160px;
+      max-width: 100%;
+      flex-shrink: 1;
+    }
+
+    @media (max-width: 480px) {
+      .config-row {
+        flex-wrap: wrap;
+      }
+      .config-row select {
+        width: 100%;
+        margin-top: 4px;
+      }
+    }
+
+    /* Toggle switch */
+    .toggle {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      cursor: pointer;
+    }
+    .toggle input { display: none; }
+    .toggle .slider {
+      position: absolute;
+      inset: 0;
+      background: #ccc;
+      border-radius: 22px;
+      transition: .2s;
+    }
+    .toggle .slider::before {
+      content: '';
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      top: 3px;
+      left: 3px;
+      transition: .2s;
+    }
+    .toggle input:checked + .slider { background: var(--accent); }
+    .toggle input:checked + .slider::before { transform: translateX(18px); }
+
+    /* Theme toggle button with sun/moon icons */
+    .theme-toggle {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border-radius: 50%;
+      transition: background-color 0.2s ease;
+      user-select: none;
+    }
+
+    .theme-toggle:hover {
+      background-color: var(--bg);
+    }
+
+    .theme-toggle input[type="checkbox"] {
+      display: none;
+    }
+
+    .theme-toggle .icon {
+      width: 20px;
+      height: 20px;
+      fill: var(--text);
+      position: absolute;
+      transition: transform 0.3s ease, opacity 0.3s ease;
+    }
+
+    .theme-toggle .sun-icon {
+      opacity: 1;
+      transform: rotate(0deg) scale(1);
+    }
+
+    .theme-toggle .moon-icon {
+      opacity: 0;
+      transform: rotate(90deg) scale(0);
+    }
+
+    .dark-theme .theme-toggle .sun-icon {
+      opacity: 0;
+      transform: rotate(-90deg) scale(0);
+    }
+
+    .dark-theme .theme-toggle .moon-icon {
+      opacity: 1;
+      transform: rotate(0deg) scale(1);
+    }
+
+    @media (max-width: 480px) {
+      .theme-toggle {
+        width: 44px;
+        height: 44px;
+      }
+      .theme-toggle .icon {
+        width: 22px;
+        height: 22px;
+      }
+    }
+
+    /* Status */
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--text2);
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+    .status-dot.verified { background: var(--success); }
+    .status-dot.error { background: var(--danger); }
+    .status-dot.loading { background: #fdcb6e; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+    /* Result panel */
+    .result-panel {
+      margin-top: 24px;
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+    }
+    .result-panel h3 {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    .result-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .result-item {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 10px;
+      background: var(--bg);
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    .result-item .label { color: var(--text2); }
+    .result-item .value { font-weight: 500; font-family: monospace; }
+    .result-item .value.good { color: var(--success); }
+    .result-item .value.bad { color: var(--danger); }
+
+    /* Payload display */
+    .payload-box {
+      margin-top: 12px;
+      background: #1d1d1f;
+      color: #a8e6cf;
+      padding: 14px 16px;
+      border-radius: 8px;
+      font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+      font-size: 11px;
+      line-height: 1.6;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 240px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    @media (max-width: 480px) {
+      .payload-box {
+        font-size: 10px;
+        padding: 10px 12px;
+      }
+    }
+
+    /* Altcha widget container */
+    .widget-container {
+      margin: 0 0 16px 0;
+      min-height: 72px;
+    }
+
+    /* Test form container */
+    .test-form-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 35px max(20px, calc((100% - 320px) / 2));
+      margin-top: 16px;
+      background: var(--bg);
+    }
+    .test-form-box .btn-group {
+      justify-content: center;
+    }
+
+    /* Backend Info (read-only) */
+    .info-section { font-size: 13px; color: var(--text2); }
+    .info-group { display: flex; flex-direction: column; gap: 8px; }
+    .info-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+    }
+    .info-method {
+      display: inline-block;
+      width: 46px;
+      text-align: center;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+      letter-spacing: .3px;
+      flex-shrink: 0;
+    }
+    .info-method.get { background: #dbeafe; color: #1d4ed8; }
+    .info-method.post { background: #dcfce7; color: #15803d; }
+    .info-path {
+      font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+      font-size: 12px;
+      color: var(--text);
+      font-weight: 500;
+      min-width: 160px;
+      flex: 1;
+      word-break: break-all;
+    }
+    .info-desc { font-size: 12px; color: var(--text2); flex-shrink: 0; }
+    .info-divider {
+      margin: 18px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 480px) {
+      .info-row {
+        flex-wrap: wrap;
+      }
+      .info-path {
+        min-width: auto;
+        flex: 1;
+        font-size: 11px;
+      }
+    }
+
+    /* Log area */
+    .log-area {
+      margin-top: 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      max-height: 200px;
+      overflow-y: auto;
+      font-family: monospace;
+      font-size: 11px;
+      color: var(--text2);
+      -webkit-overflow-scrolling: touch;
+    }
+    .log-area .log-entry { padding: 2px 0; border-bottom: 1px solid rgba(0,0,0,.04); word-wrap: break-word; }
+    .log-area .log-entry:last-child { border-bottom: none; }
+    .log-time { color: var(--accent); }
+
+    @media (max-width: 480px) {
+      .log-area {
+        padding: 10px;
+        font-size: 10px;
+      }
+    }
+
+    /* Code generation section */
+    .code-gen-section {
+      margin-top: 20px;
+    }
+    .code-gen-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .code-gen-header span {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: .5px;
+      color: var(--text2);
+    }
+    .btn-copy-code {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 12px;
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      transition: all .2s;
+    }
+    .btn-copy-code:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-copy-code.copied {
+      background: var(--success);
+      border-color: var(--success);
+      color: #fff;
+    }
+    .param-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      align-items: center;
+    }
+    .param-row input {
+      flex: 1;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+    }
+    .param-row input:focus {
+      border-color: var(--accent);
+    }
+    .btn-add-param {
+      padding: 8px 16px;
+      background: transparent;
+      color: var(--accent);
+      border: 1px dashed var(--accent);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+      transition: all .2s;
+    }
+    .btn-add-param:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-remove-param {
+      padding: 6px 10px;
+      background: transparent;
+      color: var(--danger);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: all .2s;
+    }
+    .btn-remove-param:hover {
+      background: var(--danger);
+      color: #fff;
+    }
+    .generated-code-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-family: "SF Mono", "Fira Code", "Consolas", monospace;
+      font-size: 10px;
+      line-height: 1.7;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 260px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      color: var(--text);
+    }
+    .param-hint {
+      font-size: 12px;
+      color: var(--text2);
+      margin-bottom: 12px;
+      padding: 8px 12px;
+      background: var(--bg);
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+    }
+
+    @media (max-width: 480px) {
+      .param-row {
+        flex-wrap: wrap;
+      }
+      .param-row input {
+        flex: 1 1 calc(50% - 4px);
+      }
+      .generated-code-box {
+        font-size: 10px;
+        padding: 10px 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>AFCap Sentinel Playground</h1>
+  <div class="header-right" style="display: flex; align-items: center; gap: 12px;">
+    <label class="theme-toggle" title="Toggle dark mode">
+      <input type="checkbox" id="themeToggle" onchange="toggleTheme()">
+      <svg class="icon sun-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path d="M5.64,17l-.71.71a1,1,0,0,0,0,1.41,1,1,0,0,0,1.41,0l.71-.71A1,1,0,0,0,5.64,17ZM5,12a1,1,0,0,0-1-1H3a1,1,0,0,0,0,2H4A1,1,0,0,0,5,12Zm7-7a1,1,0,0,0,1-1V3a1,1,0,0,0-2,0V4A1,1,0,0,0,12,5ZM5.64,7.05a1,1,0,0,0,.7.29,1,1,0,0,0,.71-.29,1,1,0,0,0,0-1.41l-.71-.71A1,1,0,0,0,4.93,6.34Zm12,.29a1,1,0,0,0,.7-.29l.71-.71a1,1,0,1,0-1.41-1.41L17,5.64a1,1,0,0,0,0,1.41A1,1,0,0,0,17.66,7.34ZM21,11H20a1,1,0,0,0,0,2h1a1,1,0,0,0,0-2Zm-9,8a1,1,0,0,0-1,1v1a1,1,0,0,0,2,0V20A1,1,0,0,0,12,19ZM18.36,17A1,1,0,0,0,17,18.36l.71.71a1,1,0,0,0,1.41,0,1,1,0,0,0,0-1.41ZM12,6.5A5.5,5.5,0,1,0,17.5,12,5.51,5.51,0,0,0,12,6.5Zm0,9A3.5,3.5,0,1,1,15.5,12,3.5,3.5,0,0,1,12,15.5Z"></path>
+      </svg>
+      <svg class="icon moon-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path d="M21.64,13a1,1,0,0,0-1.05-.14,8.05,8.05,0,0,1-3.37.73A8.15,8.15,0,0,1,9.08,5.49a8.59,8.59,0,0,1,.25-2A1,1,0,0,0,8,2.36,10.14,10.14,0,1,0,22,14.05,1,1,0,0,0,21.64,13Zm-9.5,6.69A8.14,8.14,0,0,1,7.08,5.22v.27A10.15,10.15,0,0,0,17.22,15.63a9.79,9.79,0,0,0,2.1-.22A8.11,8.11,0,0,1,12.14,19.73Z"></path>
+      </svg>
+    </label>
+  </div>
+</div>
+
+<div class="container">
+  <!-- Backend Info + Example (merged) -->
+  <div class="card">
+    <h2>Backend Info</h2>
+    <div class="info-section">
+      <div class="info-group">
+        <div class="info-row"><span class="info-method get">GET</span><span class="info-path" id="pathGetChallenge">/v1/challenge</span><span class="info-desc">PoW challenge</span></div>
+        <div class="info-row"><span class="info-method post">POST</span><span class="info-path" id="pathPostChallenge">/v1/challenge</span><span class="info-desc">PoW challenge (with HIS)</span></div>
+        <div class="info-row"><span class="info-method post">POST</span><span class="info-path" id="pathVerify">/v1/verify</span><span class="info-desc">Widget auto-verify (verifyUrl)</span></div>
+        <div class="info-row"><span class="info-method post">POST</span><span class="info-path" id="pathVerifySig">/v1/verify/signature</span><span class="info-desc">Server sig verify</span></div>
+      </div>
+
+      <!-- Divider -->
+      <div class="info-divider"></div>
+
+      <!-- Test Form -->
+      <form id="testForm" onsubmit="return handleFormSubmit(event)" style="margin:0">
+        <div class="test-form-box">
+          <!-- Small test input for focus/onsubmit testing -->
+          <div style="margin-bottom:14px">
+            <label for="testField" style="font-size:12px;margin-bottom:4px">Test Field</label>
+            <input type="text" id="testField" placeholder="focus here to test auto=onfocus" style="padding:6px 10px;font-size:13px" autocomplete="off">
+          </div>
+
+          <!-- Altcha Widget -->
+          <div class="widget-container" id="widgetContainer">
+            <altcha-widget
+              id="altcha"
+              name="altcha"
+            ></altcha-widget>
+          </div>
+
+          <!-- Action buttons -->
+          <div class="btn-group">
+            <button type="submit" class="btn btn-primary" id="submitBtn">Submit</button>
+            <button type="button" class="btn btn-outline" onclick="handleReset()">Reset</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Status -->
+      <div class="status-bar">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusText">State: unverified</span>
+      </div>
+
+      <!-- Result Panel (hidden initially) -->
+      <div class="result-panel" id="resultPanel" style="display:none">
+        <div class="payload-box" id="payloadBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log card -->
+  <div class="card card-log">
+    <h2>Event Log</h2>
+    <div class="log-area" id="logArea">
+      <div class="log-entry"><span class="log-time">[init]</span> page loaded</div>
+    </div>
+  </div>
+
+  <!-- Right: Config -->
+  <div class="right-col">
+    <div class="card">
+      <h2>Widget Configuration <a href="javascript:void(0)" style="float:right;font-size:11px;font-weight:400;color:var(--accent);text-decoration:none" onclick="resetOptions()">Reset options</a></h2>
+
+      <div class="config-section">
+        <h3>Basic Options</h3>
+        <div class="config-row">
+          <label>type:</label>
+          <select id="cfgType" onchange="applyConfig()">
+            <option value="checkbox" selected>checkbox</option>
+            <option value="native">native</option>
+            <option value="switch">switch</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>display:</label>
+          <select id="cfgDisplay" onchange="applyConfig()">
+            <option value="standard" selected>standard</option>
+            <option value="bar">bar</option>
+            <option value="floating">floating</option>
+            <option value="overlay">overlay</option>
+            <option value="invisible">invisible</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>codeChallengeDisplay:</label>
+          <select id="cfgCodeChallengeDisplay" onchange="applyConfig()">
+            <option value="standard" selected>standard</option>
+            <option value="overlay">overlay</option>
+            <option value="bottomsheet">bottomsheet</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>auto:</label>
+          <select id="cfgAuto" onchange="applyConfig()">
+            <option value="off" selected>off</option>
+            <option value="onfocus">onfocus</option>
+            <option value="onload">onload</option>
+            <option value="onsubmit">onsubmit</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>difficulty:</label>
+          <select id="cfgDifficulty" onchange="applyConfig()">
+            <option value="auto" selected>auto</option>
+            <option value="high">high (captcha)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>Language &amp; Theme</h3>
+        <div class="config-row">
+          <label>language:</label>
+          <select id="cfgLang" onchange="applyConfig()">
+            <option value="ja" selected>ja</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>theme:</label>
+          <select id="cfgTheme" onchange="applyConfig()">
+            <option value="" selected>default</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>Branding</h3>
+        <div class="config-row">
+          <label>hideFooter:</label>
+          <label class="toggle">
+            <input type="checkbox" id="cfgHideFooter" onchange="applyConfig()">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="config-row">
+          <label>hideLogo:</label>
+          <label class="toggle">
+            <input type="checkbox" id="cfgHideLogo" onchange="applyConfig()">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>Testing</h3>
+        <div class="config-row">
+          <label>debug:</label>
+          <label class="toggle">
+            <input type="checkbox" id="cfgDebug" onchange="applyConfig()">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="config-row">
+          <label>mockError:</label>
+          <label class="toggle">
+            <input type="checkbox" id="cfgMockError" onchange="applyConfig()">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="config-section">
+        <h3>Custom Parameters</h3>
+        <div class="param-hint" style="font-size:11px;padding:6px 10px;margin-bottom:10px">
+          Tip: Parameters will appear in verificationData for signing/verification.
+        </div>
+        <div id="paramsContainer"></div>
+        <button type="button" class="btn-add-param" id="addParamBtn" onclick="addParamRow()">+ Add Parameter Pair</button>
+      </div>
+
+      <div class="config-section">
+        <div class="code-gen-header">
+          <span>Generated Code</span>
+          <button type="button" class="btn-copy-code" id="copyCodeBtn" onclick="copyGeneratedCode()">Copy</button>
+        </div>
+        <div class="generated-code-box">
+          <div id="codeContent"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Altcha Widget JS -->
+<script async defer type="module" src="./static/altcha.min.js"></script>
+<!-- Theme CSS (all themes, selected via theme attribute) -->
+<link rel="stylesheet" href="./static/themes/aqua.css">
+<link rel="stylesheet" href="./static/themes/business.css">
+<link rel="stylesheet" href="./static/themes/caramel.css">
+<link rel="stylesheet" href="./static/themes/cupcake.css">
+<link rel="stylesheet" href="./static/themes/cyberpunk.css">
+<link rel="stylesheet" href="./static/themes/lime.css">
+<link rel="stylesheet" href="./static/themes/wireframe.css">
+
+<script>
+  const base_url = window.location.pathname.replace(/\/$/, '');
+  const widget = document.getElementById('altcha');
+
+  // --- Dark Mode / Theme Switcher functions ---
+  function toggleTheme() {
+    document.documentElement.classList.add('theme-transition');
+    const isDark = document.documentElement.classList.toggle('dark-theme');
+    localStorage.setItem('theme', isDark ? 'dark' : 'light');
+
+    // Update inline styles immediately to prevent flash
+    document.documentElement.style.backgroundColor = isDark ? '#0f0f12' : '#f5f5f7';
+    document.documentElement.style.color = isDark ? '#f5f5f7' : '#1d1d1f';
+
+    // Sync checkbox state with theme
+    const themeToggle = document.getElementById('themeToggle');
+    if (themeToggle) {
+      themeToggle.checked = isDark;
+    }
+
+    applyWidgetColorScheme(isDark);
+    addLog(`Theme changed: ${isDark ? 'dark' : 'light'} mode`);
+
+    // Remove transition class after animation completes
+    setTimeout(() => {
+      document.documentElement.classList.remove('theme-transition');
+    }, 300);
+  }
+
+  function applyWidgetColorScheme(isDark) {
+    const w = document.getElementById('altcha');
+    if (w) w.style.colorScheme = isDark ? 'dark' : 'light';
+  }
+
+  // Listen for OS system theme changes
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    if (!localStorage.getItem('theme')) {
+      const isDark = e.matches;
+      document.documentElement.classList.toggle('dark-theme', isDark);
+
+      // Update inline styles immediately
+      document.documentElement.style.backgroundColor = isDark ? '#0f0f12' : '#f5f5f7';
+      document.documentElement.style.color = isDark ? '#f5f5f7' : '#1d1d1f';
+
+      // Sync checkbox state with system theme
+      const themeToggle = document.getElementById('themeToggle');
+      if (themeToggle) {
+        themeToggle.checked = isDark;
+      }
+
+      applyWidgetColorScheme(isDark);
+      addLog(`System theme changed: ${isDark ? 'dark' : 'light'} mode`);
+    }
+  });
+  // --- Widget configuration constants ---
+  const languages = [
+    "en","ar","bg","be","bs","ca","cs","da","de","el","es-es","es-419",
+    "et","eu","fa","lb","fi","fr-ca","fr-fr","ga","hr","hu","is","it",
+    "lt","lv","mt","nb","nl","pl","pt-pt","pt-br","ro","ru","sk","sl",
+    "sq","sr","sv","tr","uk","af","am","sw","yo","bn","he","hi","id",
+    "ja","ko","kk","mr","ta","te","th","ur","uz","vi","zh-cn","zh-tw"
+  ].sort();
+
+  const themes = [
+    "aqua","business","caramel","cupcake","cyberpunk","lime","wireframe"
+  ];
+
+  // Default values for reset
+  const defaults = {
+    cfgType: 'checkbox', cfgDisplay: 'standard', cfgCodeChallengeDisplay: 'standard',
+    cfgAuto: 'off', cfgDifficulty: 'auto', cfgLang: '', cfgTheme: '',
+    cfgHideFooter: false, cfgHideLogo: false, cfgDebug: false, cfgMockError: false
+  };
+
+  // --- Logging ---
+  function addLog(msg) {
+    const logArea = document.getElementById('logArea');
+    const now = new Date();
+    const time = now.toTimeString().split(' ')[0] + '.' + String(now.getMilliseconds()).padStart(3,'0');
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.innerHTML = `<span class="log-time">[${time}]</span> ${msg}`;
+    logArea.appendChild(entry);
+    logArea.scrollTop = logArea.scrollHeight;
+  }
+
+  // --- Populate language/theme dropdowns ---
+  function populateSelects() {
+    const langSel = document.getElementById('cfgLang');
+    const themeSel = document.getElementById('cfgTheme');
+    langSel.innerHTML = '<option value="" selected>auto</option>';
+    languages.forEach(l => {
+      const opt = document.createElement('option');
+      opt.value = l; opt.textContent = l;
+      langSel.appendChild(opt);
+    });
+    themeSel.innerHTML = '<option value="">default</option>';
+    themes.forEach(t => {
+      const opt = document.createElement('option');
+      opt.value = t; opt.textContent = t;
+      themeSel.appendChild(opt);
+    });
+  }
+
+  // --- Widget state tracking ---
+  let widgetState = 'unverified';
+
+  function setState(state, detail) {
+    widgetState = state;
+    const dot = document.getElementById('statusDot');
+    const text = document.getElementById('statusText');
+
+    dot.className = 'status-dot';
+    switch (state) {
+      case 'verified':
+        dot.classList.add('verified');
+        text.textContent = 'State: verified';
+        addLog(`Widget verified ${detail ? '(' + detail + ')' : ''}`);
+        break;
+      case 'error':
+        dot.classList.add('error');
+        text.textContent = 'State: error - ' + (detail || 'unknown');
+        addLog(`Widget error: ${detail || 'unknown'}`);
+        break;
+      case 'expired':
+        dot.classList.add('error');
+        text.textContent = 'State: expired';
+        addLog('Widget expired');
+        break;
+      case 'verifying':
+        dot.classList.add('loading');
+        text.textContent = 'State: verifying...';
+        addLog('Solving PoW challenge...');
+        break;
+      default:
+        text.textContent = 'State: ' + state;
+    }
+  }
+
+  // --- Dynamic language loader ---
+  const loadedLangs = new Set(['en']); // 'en' is bundled by default
+
+  function loadLanguage(lang) {
+    if (loadedLangs.has(lang)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = `./static/i18n/${lang}.min.js`;
+      script.onload = () => {
+        loadedLangs.add(lang);
+        addLog(`Language pack loaded: ${lang}`);
+        resolve();
+      };
+      script.onerror = () => {
+        addLog(`Failed to load language pack: ${lang}`);
+        reject(new Error('Failed to load ' + lang));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  // --- Auto-detect browser language and load matching i18n pack ---
+  function loadBrowserLanguage(widget) {
+    const langs = navigator.languages || [navigator.language || 'en'];
+    const candidates = [];
+    for (const lang of langs) {
+      const lower = lang.toLowerCase();
+      candidates.push(lower);
+      const base = lower.split('-')[0];
+      if (base !== lower) candidates.push(base);
+    }
+
+    // Try each candidate until one loads successfully
+    function tryLoad(index) {
+      if (index >= candidates.length) {
+        addLog('No matching language pack found, using default (en)');
+        widget.setAttribute('language', 'en');
+        return;
+      }
+      const candidate = candidates[index];
+      if (loadedLangs.has(candidate)) {
+        widget.setAttribute('language', candidate);
+        addLog(`Auto-detected language: ${candidate}`);
+        return;
+      }
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = `./static/i18n/${candidate}.min.js`;
+      script.onload = () => {
+        loadedLangs.add(candidate);
+        widget.setAttribute('language', candidate);
+        addLog(`Auto-detected and loaded language: ${candidate}`);
+      };
+      script.onerror = () => {
+        tryLoad(index + 1);
+      };
+      document.head.appendChild(script);
+    }
+
+    tryLoad(0);
+  }
+
+  // --- Apply config to widget via setAttribute + configuration JSON ---
+  function applyConfig() {
+    const widget = document.getElementById('altcha');
+    if (!widget) return;
+
+    // Build challenge URL with difficulty + custom params
+    const challengeUrl = buildChallengeUrlWithParams();
+
+    // 1. Observed attributes (directly on the element, lowercase names)
+    const lang = document.getElementById('cfgLang').value;
+    const attrs = {
+      type: document.getElementById('cfgType').value,
+      display: document.getElementById('cfgDisplay').value,
+      theme: document.getElementById('cfgTheme').value || null,
+      auto: document.getElementById('cfgAuto').value !== 'off' ? document.getElementById('cfgAuto').value : null,
+      challenge: challengeUrl,
+      verifyurl: base_url + '/v1/verify',
+    };
+
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== null && v !== '') {
+        widget.setAttribute(k, v);
+      } else {
+        widget.removeAttribute(k);
+      }
+    }
+
+    // 2. Load language pack dynamically, then set language attribute
+    if (lang) {
+      loadLanguage(lang).then(() => {
+        widget.setAttribute('language', lang);
+      }).catch(() => {
+        addLog('Falling back to English');
+        widget.setAttribute('language', 'en');
+      });
+    } else {
+      // auto: detect browser language and load matching i18n pack
+      loadBrowserLanguage(widget);
+    }
+
+    // 3. Complex settings via `configuration` JSON attribute
+    const complexCfg = {
+      codeChallengeDisplay: document.getElementById('cfgCodeChallengeDisplay').value,
+      hideFooter: document.getElementById('cfgHideFooter').checked,
+      hideLogo: document.getElementById('cfgHideLogo').checked,
+      debug: document.getElementById('cfgDebug').checked,
+      mockError: document.getElementById('cfgMockError').checked,
+    };
+
+    widget.setAttribute('configuration', JSON.stringify(complexCfg));
+
+    const summary = Object.entries({...attrs, language: lang, ...complexCfg})
+      .filter(([,v]) => v !== null && v !== '' && v !== false)
+      .map(([k,v]) => `${k}=${v === true ? 'true' : v}`)
+      .join(', ');
+    addLog('Config applied: ' + summary);
+    updateGeneratedCode();
+  }
+
+  function resetOptions() {
+    document.getElementById('cfgType').value = defaults.cfgType;
+    document.getElementById('cfgDisplay').value = defaults.cfgDisplay;
+    document.getElementById('cfgCodeChallengeDisplay').value = defaults.cfgCodeChallengeDisplay;
+    document.getElementById('cfgAuto').value = defaults.cfgAuto;
+    document.getElementById('cfgDifficulty').value = defaults.cfgDifficulty;
+    document.getElementById('cfgLang').value = defaults.cfgLang;
+    document.getElementById('cfgTheme').value = defaults.cfgTheme;
+    document.getElementById('cfgHideFooter').checked = defaults.cfgHideFooter;
+    document.getElementById('cfgHideLogo').checked = defaults.cfgHideLogo;
+    document.getElementById('cfgDebug').checked = defaults.cfgDebug;
+    document.getElementById('cfgMockError').checked = defaults.cfgMockError;
+
+    // Clear custom parameters
+    document.getElementById('paramsContainer').innerHTML = '';
+    paramCount = 0;
+    const addBtn = document.getElementById('addParamBtn');
+    addBtn.disabled = false;
+    addBtn.style.opacity = '1';
+    addBtn.style.cursor = 'pointer';
+
+    applyConfig();
+    addLog('Options reset to defaults');
+  }
+
+  // --- Listen to Altcha widget events ---
+  function attachWidgetListeners() {
+    const widget = document.getElementById('altcha');
+    if (!widget) return;
+
+    widget.addEventListener('statechange', (ev) => {
+      const state = ev.detail?.state || ev.payload?.state || '';
+      setState(state);
+    });
+
+    widget.addEventListener('serververification', (ev) => {
+      addLog('Server verification event received');
+    });
+
+    widget.addEventListener('solution', (ev) => {
+      addLog('PoW solution found');
+    });
+
+    widget.addEventListener('error', (ev) => {
+      setState('error', ev.detail?.message || ev.message || '');
+    });
+
+    addLog('Widget listeners attached');
+  }
+
+  // --- Form submission ---
+  async function handleFormSubmit(event) {
+    event.preventDefault();
+
+    const payloadInput = document.querySelector('input[name="altcha"]');
+    if (!payloadInput || !payloadInput.value) {
+      addLog('No altcha payload — please verify first');
+      return false;
+    }
+
+    const payload = payloadInput.value;
+    const submitUrl = base_url + '/v1/verify/signature';
+
+    setState('verifying');
+    addLog(`Submitting to ${submitUrl}...`);
+
+    try {
+      let body;
+      try {
+        const parsed = JSON.parse(payload);
+        body = JSON.stringify({ payload: parsed });
+      } catch {
+        body = JSON.stringify({ payload: payload });
+      }
+
+      const resp = await fetch(submitUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body
+      });
+
+      const result = await resp.json();
+      displayResult(result);
+    } catch (e) {
+      setState('error', e.message);
+      addLog(`Submit error: ${e.message}`);
+    }
+    return false;
+  }
+
+  function displayResult(result) {
+    const panel = document.getElementById('resultPanel');
+    const payloadBox = document.getElementById('payloadBox');
+
+    panel.style.display = 'block';
+
+    const verified = result.verified;
+    setState(verified ? 'verified' : 'error', verified ? '' : result.reason);
+
+    payloadBox.textContent = JSON.stringify(result, null, 2);
+    addLog(`Result: verified=${verified}${result.reason ? ', reason=' + result.reason : ''}`);
+  }
+
+  function handleReset() {
+    const widget = document.getElementById('altcha');
+    if (widget && typeof widget.reset === 'function') {
+      widget.reset();
+      setState('unverified');
+      document.getElementById('resultPanel').style.display = 'none';
+      addLog('Widget reset');
+    }
+  }
+
+  // --- Code Generation Functions ---
+  let paramCount = 0;
+  const maxParams = 5;
+
+  function addParamRow() {
+    if (paramCount >= maxParams) {
+      addLog('Maximum 5 parameter pairs allowed');
+      return;
+    }
+
+    const container = document.getElementById('paramsContainer');
+    const rowId = `param-row-${paramCount}`;
+
+    const row = document.createElement('div');
+    row.className = 'param-row';
+    row.id = rowId;
+    row.innerHTML = `
+      <input type="text" placeholder="Parameter Key" id="param-key-${paramCount}" onchange="applyConfig()">
+      <input type="text" placeholder="Parameter Value" id="param-value-${paramCount}" onchange="applyConfig()">
+      <button type="button" class="btn-remove-param" onclick="removeParamRow('${rowId}')">Remove</button>
+    `;
+
+    container.appendChild(row);
+    paramCount++;
+
+    if (paramCount >= maxParams) {
+      document.getElementById('addParamBtn').disabled = true;
+      document.getElementById('addParamBtn').style.opacity = '0.5';
+      document.getElementById('addParamBtn').style.cursor = 'not-allowed';
+    }
+
+    applyConfig();
+    addLog(`Added parameter row ${paramCount}/${maxParams}`);
+  }
+
+  function removeParamRow(rowId) {
+    const row = document.getElementById(rowId);
+    if (row) {
+      row.remove();
+      paramCount--;
+
+      const addBtn = document.getElementById('addParamBtn');
+      addBtn.disabled = false;
+      addBtn.style.opacity = '1';
+      addBtn.style.cursor = 'pointer';
+
+      applyConfig();
+      addLog(`Removed parameter row (${paramCount}/${maxParams} remaining)`);
+    }
+  }
+
+  function getCustomParams() {
+    const params = [];
+    const rows = document.querySelectorAll('.param-row');
+
+    rows.forEach(row => {
+      const inputs = row.querySelectorAll('input');
+      const key = inputs[0].value.trim();
+      const value = inputs[1].value.trim();
+
+      if (key && value) {
+        params.push({ key, value });
+      }
+    });
+
+    return params;
+  }
+
+  function buildChallengeUrlWithParams() {
+    const difficulty = document.getElementById('cfgDifficulty').value;
+    let url = window.location.origin + base_url + '/v1/challenge';
+
+    const customParams = getCustomParams();
+    const queryParams = [];
+
+    if (difficulty === 'high') {
+      queryParams.push('params.difficulty=high');
+    }
+
+    customParams.forEach(param => {
+      queryParams.push(`params.${encodeURIComponent(param.key)}=${encodeURIComponent(param.value)}`);
+    });
+
+    if (queryParams.length > 0) {
+      url += '?' + queryParams.join('&');
+    }
+
+    return url;
+  }
+
+  function generateTemplateCode() {
+    const challengeUrl = buildChallengeUrlWithParams();
+    const lang = document.getElementById('cfgLang').value;
+    const customParams = getCustomParams();
+
+    const type = document.getElementById('cfgType').value;
+    const display = document.getElementById('cfgDisplay').value;
+    const auto = document.getElementById('cfgAuto').value;
+    const theme = document.getElementById('cfgTheme').value;
+    const hideFooter = document.getElementById('cfgHideFooter').checked;
+    const hideLogo = document.getElementById('cfgHideLogo').checked;
+
+    const parts = [
+      'id="altcha"',
+      'name="altcha"',
+    ];
+
+    // Observed attributes
+    if (type !== 'checkbox') {
+      parts.push(`type="${type}"`);
+    }
+    if (display !== 'standard') {
+      parts.push(`display="${display}"`);
+    }
+    if (auto !== 'off') {
+      parts.push(`auto="${auto}"`);
+    }
+    if (theme) {
+      parts.push(`theme="${theme}"`);
+    }
+    if (hideFooter) {
+      parts.push(`hidefooter`);
+    }
+    if (hideLogo) {
+      parts.push(`hidelogo`);
+    }
+
+    // Add configuration if there are custom settings
+    const complexCfg = {
+      codeChallengeDisplay: document.getElementById('cfgCodeChallengeDisplay').value,
+      debug: document.getElementById('cfgDebug').checked,
+      mockError: document.getElementById('cfgMockError').checked,
+    };
+
+    const hasCustomConfig = Object.values(complexCfg).some(v => v !== false && v !== 'standard');
+    if (hasCustomConfig) {
+      parts.push(`configuration='${JSON.stringify(complexCfg)}'`);
+    }
+
+    parts.push(`language="${lang}"`);
+    parts.push(`challenge="${challengeUrl}"`);
+
+    let code = '<altcha-widget\n  ' + parts.join('\n  ') + '>\n</altcha-widget>';
+
+    //   code += '\n\n<!-- Custom Parameters Note -->\n';
+    //   code += '<!-- The following parameters will appear in verificationData:\n';
+    //   customParams.forEach(param => {
+    //     code += `<!--   params.${param.key} = ${param.value} -->\n`;
+    //   });
+
+    return code;
+  }
+
+  function updateGeneratedCode() {
+    const codeContent = document.getElementById('codeContent');
+    const templateCode = generateTemplateCode();
+    codeContent.textContent = templateCode;
+  }
+
+  function copyGeneratedCode() {
+    const codeContent = document.getElementById('codeContent');
+    const text = codeContent.textContent;
+    const copyBtn = document.getElementById('copyCodeBtn');
+
+    navigator.clipboard.writeText(text).then(() => {
+      const originalText = copyBtn.textContent;
+      copyBtn.textContent = 'Copied!';
+      copyBtn.classList.add('copied');
+      setTimeout(() => {
+        copyBtn.textContent = originalText;
+        copyBtn.classList.remove('copied');
+      }, 2000);
+      addLog('Template code copied to clipboard');
+    }).catch(err => {
+      addLog('Failed to copy: ' + err.message);
+    });
+  }
+
+  // --- Init ---
+  document.addEventListener('DOMContentLoaded', () => {
+    // Initialize theme UI elements based on body class
+    const isDark = document.documentElement.classList.contains('dark-theme');
+
+    // Sync checkbox state with initial theme
+    const themeToggle = document.getElementById('themeToggle');
+    if (themeToggle) {
+      themeToggle.checked = isDark;
+    }
+
+    populateSelects();
+
+    // Update info panel paths with base_url
+    document.getElementById('pathGetChallenge').textContent = base_url + '/v1/challenge';
+    document.getElementById('pathPostChallenge').textContent = base_url + '/v1/challenge';
+    document.getElementById('pathVerify').textContent = base_url + '/v1/verify';
+    document.getElementById('pathVerifySig').textContent = base_url + '/v1/verify/signature';
+
+    addLog('DOM ready, waiting for Altcha widget...');
+
+    const checkWidget = setInterval(() => {
+      if (widget) {
+        clearInterval(checkWidget);
+
+        // Set initial observed attributes
+        widget.setAttribute('name', 'altcha');
+        widget.setAttribute('challenge', base_url + '/v1/challenge');
+        widget.setAttribute('verifyurl', base_url + '/v1/verify');
+        const initLang = document.getElementById('cfgLang').value;
+        if (initLang) widget.setAttribute('language', initLang);
+
+        // Apply color-scheme so light-dark() CSS resolves correctly
+        applyWidgetColorScheme(document.documentElement.classList.contains('dark-theme'));
+
+        // Apply full config (observed attrs + configuration JSON)
+        applyConfig();
+        attachWidgetListeners();
+
+        // Add HTML5 required to the hidden input created by the widget
+        setTimeout(() => {
+          const hiddenInput = document.querySelector('input[name="altcha"]');
+          if (hiddenInput) hiddenInput.required = true;
+        }, 500);
+
+        addLog('Altcha widget configured and ready');
+      }
+    }, 200);
+
+    setTimeout(() => {
+      clearInterval(checkWidget);
+      if (!document.getElementById('altcha')) {
+        addLog('Warning: Altcha widget failed to load');
+      }
+    }, 15000);
+  });
+
+  // Handle resize events for better mobile experience
+  let resizeTimeout;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimeout);
+    resizeTimeout = setTimeout(() => {
+      const widget = document.getElementById('altcha');
+      if (widget && typeof widget.update === 'function') {
+        widget.update();
+      }
+    }, 250);
+  });
+</script>
+
+</body>
+</html>

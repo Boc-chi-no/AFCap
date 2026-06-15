@@ -1,0 +1,956 @@
+openapi: 3.0.0
+info:
+  title: ALTCHA Sentinel API v1.31.2
+  version: 3.0.0
+  description: |
+    ### Widget Integration
+
+    Use the following endpoints for widget integration:
+
+    * [Challenge](#tag/challenge/get/v1/challenge)
+    * [Verify Server Signature](#tag/verify/post/v1/verify/signature)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    basicAuth:
+      type: http
+      scheme: basic
+servers:
+  - url: http://localhost:3322
+    description: Local Server
+paths:
+  /v1/challenge:
+    get:
+      description: >
+        Generate a new ALTCHA challenge.
+
+
+        **PoW Version 2**
+
+
+        In V2, the response format follows the updated schema. If Human
+        Interaction Signature (HIS) is enabled in the Security Group, the server
+        will request HIS data before issuing the challenge.
+
+
+        **Human Interaction Signature (HIS)**
+
+
+        When PoW V2 is configured with HIS enabled, the server requires HIS data
+        prior to returning a challenge. The HIS payload is submitted by the
+        widget via a POST request to the URL specified in `his.url` (`POST
+        /v1/challenge`). The server will then respond with a new challenge.
+
+
+        **Custom Data**
+
+
+        Accepts custom data by adding URL query parameters prefixed with
+        `params.` — for example: `?params.param_name=param_value`.
+
+
+        All custom parameters are incorporated into the challenge’s salt and
+        will also appear in the `verificationData` object returned by the API.
+
+
+        Limitations for custom parameters:
+
+
+        - maximum 10 parameters
+
+        - maximum 20 characters for each parameter name
+
+        - maximum 100 characters for each parameter value
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - description: ALTCHA PoW Challenge v2
+                    type: object
+                    properties:
+                      codeChallenge:
+                        type: object
+                        properties:
+                          audio:
+                            type: string
+                          image:
+                            type: string
+                          length:
+                            type: integer
+                        required:
+                          - image
+                      parameters:
+                        type: object
+                        properties:
+                          algorithm:
+                            type: string
+                          cost:
+                            type: number
+                          data:
+                            type: object
+                            patternProperties:
+                              ^(.*)$:
+                                type: string
+                          expiresAt:
+                            type: number
+                          memoryCost:
+                            type: number
+                          parallelism:
+                            type: number
+                          nonce:
+                            type: string
+                          salt:
+                            type: string
+                          keyLength:
+                            type: number
+                          keyPrefix:
+                            type: string
+                          keySignature:
+                            type: string
+                        required:
+                          - algorithm
+                          - cost
+                          - nonce
+                          - salt
+                          - keyLength
+                          - keyPrefix
+                      signature:
+                        type: string
+                    required:
+                      - parameters
+                      - signature
+                  - description: Server requests Human Interaction Signature (HIS) data. The HIS
+                      payload must be submitted via a POST request to the URL
+                      specified in `his.url`.
+                    type: object
+                    properties:
+                      his:
+                        type: object
+                        properties:
+                          url:
+                            type: string
+                        required:
+                          - url
+                    required:
+                      - his
+                  - description: ALTCHA PoW Challenge v1
+                    type: object
+                    properties:
+                      codeChallenge:
+                        type: object
+                        properties:
+                          audio:
+                            type: string
+                          image:
+                            type: string
+                          length:
+                            type: integer
+                        required:
+                          - image
+                      algorithm:
+                        type: string
+                      challenge:
+                        type: string
+                      maxnumber:
+                        type: integer
+                      salt:
+                        type: string
+                      signature:
+                        type: string
+                    required:
+                      - algorithm
+                      - challenge
+                      - salt
+                      - signature
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 400
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 401
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 403
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+      security:
+        - bearerAuth: []
+      tags:
+        - Challenge
+    post:
+      description: Alternative POST endpoint to generate new ALTCHA challenges.
+        Supports PoW v2 only and accepts a Human Interaction Signature (HIS)
+        payload.
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                his:
+                  anyOf:
+                    - type: "null"
+                    - description: Human Interaction Signature (HIS) payload.
+                      type: object
+                      properties:
+                        focus:
+                          maxItems: 100
+                          type: array
+                          items:
+                            maxItems: 4
+                            minItems: 4
+                            type: array
+                            items:
+                              type: number
+                        maxTouchPoints:
+                          default: 0
+                          minimum: 0
+                          type: integer
+                        pointer:
+                          maxItems: 100
+                          type: array
+                          items:
+                            maxItems: 3
+                            minItems: 3
+                            type: array
+                            items:
+                              type: number
+                        scroll:
+                          maxItems: 100
+                          type: array
+                          items:
+                            maxItems: 2
+                            minItems: 2
+                            type: array
+                            items:
+                              type: number
+                        touch:
+                          maxItems: 100
+                          type: array
+                          items:
+                            maxItems: 6
+                            minItems: 6
+                            type: array
+                            items:
+                              type: number
+                        time:
+                          type: integer
+                      required:
+                        - focus
+                        - maxTouchPoints
+                        - pointer
+                        - scroll
+                        - touch
+                        - time
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - description: ALTCHA PoW Challenge v2
+                    type: object
+                    properties:
+                      codeChallenge:
+                        type: object
+                        properties:
+                          audio:
+                            type: string
+                          image:
+                            type: string
+                          length:
+                            type: integer
+                        required:
+                          - image
+                      parameters:
+                        type: object
+                        properties:
+                          algorithm:
+                            type: string
+                          cost:
+                            type: number
+                          data:
+                            type: object
+                            patternProperties:
+                              ^(.*)$:
+                                type: string
+                          expiresAt:
+                            type: number
+                          memoryCost:
+                            type: number
+                          parallelism:
+                            type: number
+                          nonce:
+                            type: string
+                          salt:
+                            type: string
+                          keyLength:
+                            type: number
+                          keyPrefix:
+                            type: string
+                          keySignature:
+                            type: string
+                        required:
+                          - algorithm
+                          - cost
+                          - nonce
+                          - salt
+                          - keyLength
+                          - keyPrefix
+                      signature:
+                        type: string
+                    required:
+                      - parameters
+                      - signature
+                  - description: ALTCHA PoW Challenge v1
+                    type: object
+                    properties:
+                      codeChallenge:
+                        type: object
+                        properties:
+                          audio:
+                            type: string
+                          image:
+                            type: string
+                          length:
+                            type: integer
+                        required:
+                          - image
+                      algorithm:
+                        type: string
+                      challenge:
+                        type: string
+                      maxnumber:
+                        type: integer
+                      salt:
+                        type: string
+                      signature:
+                        type: string
+                    required:
+                      - algorithm
+                      - challenge
+                      - salt
+                      - signature
+      security:
+        - bearerAuth: []
+      tags:
+        - Challenge
+  /v1/verify:
+    post:
+      description: >+
+        Verify a client using the ALTCHA payload.
+
+
+        See [Server Integration](https://altcha.org/docs/v2/server-integration)
+        guide for more details.
+
+
+        Note:
+
+        - This endpoint is designed specifically for use with the ALTCHA widget
+        and is not supposed to be used by your application.
+
+        - To verify **server signature** (ALTCHA payload received on the
+        server), use POST /v1/verify/signature
+
+        - For classification tasks, use the /v1/classifier endpoint instead.
+
+
+        The URL-encoded `verificationData` property includes the following
+        parameters:
+
+
+        * `challengeAlgorithm`: Algorithm used to generate the challenge.
+
+        * `classification`: Overall data classification. Possible values: `GOOD`
+        (score < 1) | `NEUTRAL` (score < 2) | `BAD`.
+
+        * `device.browser`: User's browser name, e.g., `App`, `Brave`, `Chrome`,
+        `Edge`, `Firefox`, `Opera`, `Safari`, `Vivaldi`.
+
+        * `device.edk`: Device EDK identifier.
+
+        * `device.type`: User's device type. Possible values: `bot`, `console`,
+        `desktop`, `embedded`, `mobile`, `smarttv`, `tablet`, `wearable`.
+
+        * `email.score?`: Optional classification score for the email address.
+
+        * `email.triggeredRules?`: Optional comma-separated list of rules
+        triggered during email classification.
+
+        * `expire`: Optional expiration time as a Unix timestamp (seconds).
+
+        * `fields`: Form field names included in the fieldsHash verification.
+
+        * `fieldsHash`: SHA-256 hash (hex-encoded) of the submitted form field
+        values, used to detect tampering.
+
+        * `id`: Unique verification ID for identifying submissions.
+
+        * `ipAddress`: User's IP address.
+
+        * `ip.score?`: Optional classification score for the IP address.
+
+        * `ip.triggeredRules?`: Optional comma-separated list of rules triggered
+        during IP classification.
+
+        * `location.countryCode?`: Optional 2-letter country code detected from
+        IP address or timezone.
+
+        * `location.score?`: Optional classification score for the user's
+        location.
+
+        * `location.timeZone`: User's timezone, if provided.
+
+        * `location.triggeredRules`: Comma-separated list of rules triggered
+        during location classification.
+
+        * `origin`: Request origin URL (from HTTP Origin header or derived from
+        Referer).
+
+        * `penalty`: Internal penalty associated with the user.
+
+        * `reasons`: Comma-separated list of rules triggered during overall
+        classification.
+
+        * `score`: Overall numeric classification score.
+
+        * `text.language?`: Optional language detected from the text input.
+
+        * `text.score?`: Optional text classification score.
+
+        * `text.triggeredRules?`: Optional comma-separated list of rules
+        triggered during text classification.
+
+        * `time`: Verification time as a Unix timestamp (seconds).
+
+        * `verified`: Boolean indicating whether the ALTCHA payload was
+        successfully verified.
+
+
+        In addition to these parameters, any [custom parameters provided to the
+        challenge](#tag/challenge/get/v1/challenge) using the `params.*` format
+        will also be included.
+
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  description: Code challenge from the image or audio.
+                  maxLength: 10
+                  type: string
+                fields:
+                  description: A map of key-value pairs containing form fields to be classified.
+                  maxProperties: 200
+                  type: object
+                  patternProperties:
+                    ^(.*)$:
+                      maxLength: 16000
+                      type: string
+                payload:
+                  description: ALTCHA payload.
+                  anyOf:
+                    - maxLength: 1500
+                      type: string
+                    - description: ALTCHA Payload v1
+                      type: object
+                      properties:
+                        codeChallenge:
+                          type: object
+                          properties:
+                            audio:
+                              type: string
+                            image:
+                              type: string
+                            length:
+                              type: integer
+                          required:
+                            - image
+                        algorithm:
+                          type: string
+                        challenge:
+                          type: string
+                        maxnumber:
+                          type: integer
+                        salt:
+                          type: string
+                        signature:
+                          type: string
+                        number:
+                          type: integer
+                      required:
+                        - algorithm
+                        - challenge
+                        - salt
+                        - signature
+                        - number
+                    - description: ALTCHA Payload v2
+                      type: object
+                      properties:
+                        challenge:
+                          type: object
+                          properties:
+                            parameters:
+                              type: object
+                              properties:
+                                algorithm:
+                                  type: string
+                                cost:
+                                  type: number
+                                data:
+                                  type: object
+                                  patternProperties:
+                                    ^(.*)$:
+                                      type: string
+                                expiresAt:
+                                  type: number
+                                memoryCost:
+                                  type: number
+                                parallelism:
+                                  type: number
+                                nonce:
+                                  type: string
+                                salt:
+                                  type: string
+                                keyLength:
+                                  type: number
+                                keyPrefix:
+                                  type: string
+                                keySignature:
+                                  type: string
+                              required:
+                                - algorithm
+                                - cost
+                                - nonce
+                                - salt
+                                - keyLength
+                                - keyPrefix
+                            signature:
+                              type: string
+                          required:
+                            - parameters
+                            - signature
+                        solution:
+                          type: object
+                          properties:
+                            counter:
+                              type: number
+                            derivedKey:
+                              type: string
+                            time:
+                              type: number
+                          required:
+                            - counter
+                            - derivedKey
+                      required:
+                        - challenge
+                        - solution
+                timeZone:
+                  description: The client's time-zone in IANA format.
+                  maxLength: 200
+                  type: string
+              required:
+                - payload
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  algorithm:
+                    description: HMAC algorithm used for the server signature (e.g., SHA-256).
+                    type: string
+                  apiKey:
+                    description: API key associated with the verification.
+                    type: string
+                  id:
+                    description: Unique identifier for this verification submission.
+                    type: string
+                  payload:
+                    description: ALTCHA payload (server signature).
+                    type: string
+                  reason:
+                    description: Reason or error message if verification failed.
+                    type: string
+                  score:
+                    description: Aggregate classification score reflecting overall risk or
+                      confidence.
+                    type: number
+                  signature:
+                    description: HMAC signature produced by the server to authenticate the payload.
+                    type: string
+                  verificationData:
+                    description: URL-encoded verification data.
+                    type: string
+                  verified:
+                    description: Whether the payload was successfully verified.
+                    type: boolean
+                required:
+                  - algorithm
+                  - apiKey
+                  - id
+                  - payload
+                  - score
+                  - signature
+                  - verificationData
+                  - verified
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 400
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 401
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 403
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+      tags:
+        - Verify
+  /v1/verify/signature:
+    post:
+      description: >
+        Verify the server signature payload received from `POST /v1/verify`.
+
+
+        This endpoint is public and does not require an API key.
+
+
+        To determine whether the verification succeeded, check the `verified`
+        property in the response root. Generally, `verified` matches
+        `verificationData.verified`, but it can also be `false` in the following
+        cases:
+
+
+        - the payload has already been verified;
+
+        - `verificationData` is missing, or the signature does not match.
+
+
+        Repeated requests with the same payload return `verified: false` and
+        `reason: "PAYLOAD_ALREADY_USED"`, indicating it has already been
+        verified.
+
+
+        For details about the parameters included in the `verificationData`, see
+        [POST /v1/verify](#tag/verify/post/v1/verify) documentation.
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                payload:
+                  anyOf:
+                    - type: string
+                    - type: object
+                      patternProperties:
+                        ^(.*)$: {}
+              required:
+                - payload
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apiKey:
+                    anyOf:
+                      - description: API key associated with the verification.
+                        type: string
+                      - type: "null"
+                  reason:
+                    description: Reason or error message if verification failed.
+                    type: string
+                  verificationData:
+                    anyOf:
+                      - type: object
+                        properties:
+                          challengeAlgorithm:
+                            description: Algorithm used to generate the challenge.
+                            type: string
+                          classification:
+                            description: "Overall data classification. Possible values: GOOD (score < 1) |
+                              NEUTRAL (score < 2) | BAD."
+                            anyOf:
+                              - const: BAD
+                                type: string
+                              - const: GOOD
+                                type: string
+                              - const: NEUTRAL
+                                type: string
+                          device:
+                            type: object
+                            properties:
+                              browser:
+                                description: User's browser name, e.g., App, Brave, Chrome, Edge, Firefox,
+                                  Opera, Safari, Vivaldi.
+                                type: string
+                              edk:
+                                description: Device EDK identifier.
+                                type: string
+                              type:
+                                description: "User's device type. Possible values: bot, console, desktop,
+                                  embedded, mobile, smarttv, tablet, wearable."
+                                anyOf:
+                                  - const: desktop
+                                    type: string
+                                  - const: console
+                                    type: string
+                                  - const: mobile
+                                    type: string
+                                  - const: tablet
+                                    type: string
+                                  - const: smarttv
+                                    type: string
+                                  - const: wearable
+                                    type: string
+                                  - const: embedded
+                                    type: string
+                                  - const: bot
+                                    type: string
+                                  - const: bot
+                                    type: string
+                            required:
+                              - browser
+                              - edk
+                              - type
+                          email:
+                            type: object
+                            properties:
+                              score:
+                                description: Optional classification score for the email address.
+                                type: number
+                              triggeredRules:
+                                description: Optional comma-separated list of rules triggered during email
+                                  classification.
+                                type: string
+                            required:
+                              - score
+                              - triggeredRules
+                          expire:
+                            description: Optional expiration time as a Unix timestamp (seconds).
+                            type: number
+                          fields:
+                            description: Form field names included in the fieldsHash verification.
+                            type: array
+                            items:
+                              type: string
+                          fieldsHash:
+                            description: SHA-256 hash (hex-encoded) of the submitted form field values, used
+                              to detect tampering.
+                            type: string
+                          id:
+                            description: Unique verification ID for identifying submissions.
+                            type: string
+                          ip:
+                            type: object
+                            properties:
+                              score:
+                                description: Optional classification score for the IP address.
+                                type: number
+                              triggeredRules:
+                                description: Optional comma-separated list of rules triggered during IP
+                                  classification.
+                                type: string
+                            required:
+                              - score
+                              - triggeredRules
+                          ipAddress:
+                            description: User's IP address.
+                            type: string
+                          location:
+                            type: object
+                            properties:
+                              countryCode:
+                                description: Optional 2-letter country code detected from IP address or
+                                  timezone.
+                                type: string
+                              score:
+                                description: Optional classification score for the user's location.
+                                type: number
+                              timeZone:
+                                description: User's timezone, if provided.
+                                type: string
+                              triggeredRules:
+                                description: Comma-separated list of rules triggered during location
+                                  classification.
+                                type: string
+                            required:
+                              - countryCode
+                              - score
+                              - triggeredRules
+                          origin:
+                            description: Request origin URL (from HTTP Origin header or derived from
+                              Referer).
+                            type: string
+                          penalty:
+                            description: Internal penalty associated with the user.
+                            type: number
+                          reasons:
+                            description: Comma-separated list of rules triggered during overall
+                              classification.
+                            type: array
+                            items:
+                              type: string
+                          score:
+                            description: Overall numeric classification score.
+                            type: number
+                          text:
+                            type: object
+                            properties:
+                              language:
+                                description: Optional language detected from the text input.
+                                type: string
+                              score:
+                                description: Optional text classification score.
+                                type: number
+                              triggeredRules:
+                                description: Optional comma-separated list of rules triggered during text
+                                  classification.
+                                type: string
+                            required:
+                              - language
+                              - score
+                              - triggeredRules
+                          verified:
+                            description: Boolean indicating whether the ALTCHA payload was successfully
+                              verified.
+                            type: boolean
+                        required:
+                          - classification
+                          - device
+                          - expire
+                          - id
+                          - ipAddress
+                          - penalty
+                          - reasons
+                          - score
+                          - verified
+                      - type: "null"
+                  verified:
+                    description: Whether the payload was successfully verified.
+                    type: boolean
+                required:
+                  - apiKey
+                  - verificationData
+                  - verified
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  error:
+                    type: string
+                  statusCode:
+                    default: 400
+                    type: integer
+                required:
+                  - error
+                  - statusCode
+      tags:
+        - Verify
