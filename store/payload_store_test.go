@@ -169,7 +169,7 @@ func TestSaveGetCaptchaAnswer_OverwriteSameSalt(t *testing.T) {
 func TestMarkPayloadUsed_FirstCallSucceeds(t *testing.T) {
 	ps, _ := newTestPayloadStore(t)
 
-	err := ps.MarkPayloadUsed("sig-1", "derived-key-1", 10*time.Second)
+	err := ps.MarkPayloadUsed("id-1", 10*time.Second)
 	if err != nil {
 		t.Errorf("first MarkPayloadUsed error: %v", err)
 	}
@@ -178,14 +178,13 @@ func TestMarkPayloadUsed_FirstCallSucceeds(t *testing.T) {
 func TestMarkPayloadUsed_DuplicateReturnsErrAlreadyUsed(t *testing.T) {
 	ps, _ := newTestPayloadStore(t)
 
-	sig := "sig-dup"
-	derived := "derived-dup"
+	id := "id-dup"
 
-	if err := ps.MarkPayloadUsed(sig, derived, 10*time.Second); err != nil {
+	if err := ps.MarkPayloadUsed(id, 10*time.Second); err != nil {
 		t.Fatalf("first MarkPayloadUsed error: %v", err)
 	}
 
-	err := ps.MarkPayloadUsed(sig, derived, 10*time.Second)
+	err := ps.MarkPayloadUsed(id, 10*time.Second)
 	if !errors.Is(err, ErrAlreadyUsed) {
 		t.Errorf("duplicate MarkPayloadUsed error = %v, want ErrAlreadyUsed", err)
 	}
@@ -194,51 +193,32 @@ func TestMarkPayloadUsed_DuplicateReturnsErrAlreadyUsed(t *testing.T) {
 func TestMarkPayloadUsed_DifferentPayloadsDontInterfere(t *testing.T) {
 	ps, _ := newTestPayloadStore(t)
 
-	payloads := []struct {
-		sig     string
-		derived string
-	}{
-		{"sigA", "keyA"},
-		{"sigB", "keyB"},
-		{"sigC", "keyC"},
-	}
+	ids := []string{"idA", "idB", "idC"}
 
 	// Mark all payloads as used.
-	for _, p := range payloads {
-		if err := ps.MarkPayloadUsed(p.sig, p.derived, 10*time.Second); err != nil {
-			t.Errorf("MarkPayloadUsed(%q, %q) first call error: %v", p.sig, p.derived, err)
+	for _, id := range ids {
+		if err := ps.MarkPayloadUsed(id, 10*time.Second); err != nil {
+			t.Errorf("MarkPayloadUsed(%q) first call error: %v", id, err)
 		}
 	}
 
 	// Verify each one is individually blocked on second attempt.
-	for _, p := range payloads {
-		err := ps.MarkPayloadUsed(p.sig, p.derived, 10*time.Second)
+	for _, id := range ids {
+		err := ps.MarkPayloadUsed(id, 10*time.Second)
 		if !errors.Is(err, ErrAlreadyUsed) {
-			t.Errorf("MarkPayloadUsed(%q, %q) second call error = %v, want ErrAlreadyUsed",
-				p.sig, p.derived, err)
+			t.Errorf("MarkPayloadUsed(%q) second call error = %v, want ErrAlreadyUsed", id, err)
 		}
 	}
 }
 
-func TestMarkPayloadUsed_SameSigDifferentDerivedKey(t *testing.T) {
+func TestMarkPayloadUsed_SameIDAlwaysConflicts(t *testing.T) {
 	ps, _ := newTestPayloadStore(t)
 
-	// Same signature but different derived keys should be independent.
-	if err := ps.MarkPayloadUsed("same-sig", "derived-1", 10*time.Second); err != nil {
-		t.Fatalf("MarkPayloadUsed (derived-1) error: %v", err)
+	if err := ps.MarkPayloadUsed("same-id", 10*time.Second); err != nil {
+		t.Fatalf("first MarkPayloadUsed error: %v", err)
 	}
-
-	// Different derived key should not conflict.
-	if err := ps.MarkPayloadUsed("same-sig", "derived-2", 10*time.Second); err != nil {
-		t.Errorf("MarkPayloadUsed (derived-2) should succeed, got error: %v", err)
-	}
-
-	// Both should now be blocked.
-	if err := ps.MarkPayloadUsed("same-sig", "derived-1", 10*time.Second); !errors.Is(err, ErrAlreadyUsed) {
-		t.Errorf("duplicate (derived-1) error = %v, want ErrAlreadyUsed", err)
-	}
-	if err := ps.MarkPayloadUsed("same-sig", "derived-2", 10*time.Second); !errors.Is(err, ErrAlreadyUsed) {
-		t.Errorf("duplicate (derived-2) error = %v, want ErrAlreadyUsed", err)
+	if err := ps.MarkPayloadUsed("same-id", 10*time.Second); !errors.Is(err, ErrAlreadyUsed) {
+		t.Errorf("duplicate id error = %v, want ErrAlreadyUsed", err)
 	}
 }
 

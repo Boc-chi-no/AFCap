@@ -27,9 +27,9 @@ func NewCaptchaService(ps *store.PayloadStore) *CaptchaService {
 	}
 }
 
-// Generate produces a captcha image, stores the answer in BadgerDB,
+// Generate produces a captcha image, stores the challenge state in BadgerDB,
 // and returns the base64 JPEG string + answer length.
-func (cs *CaptchaService) Generate(salt string, ttl time.Duration) (base64Image string, length int, err error) {
+func (cs *CaptchaService) Generate(challengeID string, ttl time.Duration) (base64Image string, length int, err error) {
 	cp := captcha.NewCaptcha(180, 50, 4)
 	cp.SetMode(1) // math mode
 	cp.SetFontCache(cs.fontCache)
@@ -47,12 +47,15 @@ func (cs *CaptchaService) Generate(salt string, ttl time.Duration) (base64Image 
 
 	b64 := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 
-	// Store the answer
-	if err = cs.store.SaveCaptchaAnswer(salt, code, ttl); err != nil {
-		log.ErrorPrint("Failed to save captcha answer: %v", err)
+	// Store whether this signed challenge requires a captcha and its answer.
+	if err = cs.store.SaveChallengeState(challengeID, store.ChallengeState{
+		CaptchaRequired: true,
+		CaptchaAnswer:   code,
+	}, ttl); err != nil {
+		log.ErrorPrint("Failed to save challenge state: %v", err)
 		return "", 0, err
 	}
 
-	log.DebugPrint("Captcha generated: salt=%s, code=%s, len=%d", salt, code, len(code))
+	log.DebugPrint("Captcha generated: challengeID=%s, len=%d", challengeID, len(code))
 	return b64, len(code), nil
 }

@@ -31,6 +31,7 @@ type HTTPConfig struct {
 	Listen               string `ini:"LISTEN"`
 	BaseHost             string `ini:"BASE_HOST"`
 	BasePath             string `ini:"BASE_PATH"`
+	TrustedProxies       string `ini:"TRUSTED_PROXIES"`
 	DisableFilesDirEmbed bool   `ini:"DISABLE_STATIC_FILES_DIR_EMBED"`
 	FilesDirURI          string `ini:"STATIC_FILES_DIR_URI"`
 	LooseCORS            bool   `ini:"LOOSE_CORS"`
@@ -71,4 +72,22 @@ type AutoDifficultyConfig struct {
 	Tier2CostMultiplier int `ini:"TIER_2_COST_MULTIPLIER"`
 	Tier3CostMultiplier int `ini:"TIER_3_COST_MULTIPLIER"`
 	Tier4CostMultiplier int `ini:"TIER_4_COST_MULTIPLIER"`
+
+	// Penalty persistence
+	PenaltyTTL      int `ini:"PENALTY_TTL"`       // seconds before penalty expires
+	PenaltyMaxLevel int `ini:"PENALTY_MAX_LEVEL"` // cap on accumulated penalty level
+
+	// Server load thresholds
+	ServerLoadConnHigh int `ini:"SERVER_LOAD_CONN_HIGH"` // active connections threshold
+	ServerLoadRPSHigh  int `ini:"SERVER_LOAD_RPS_HIGH"`  // requests-per-second threshold
+
+	// Sentinel feature toggles
+	HeaderCheck bool `ini:"HEADER_CHECK"` // enable header risk analysis
+	IPPenalty   bool `ini:"IP_PENALTY"`   // enable IP penalty recording
+
+	// HIS (Human Interaction Signature) scoring
+	HISMode             string  `ini:"HIS_MODE"`              // "enforce" (default) or "monitor" (log only, no enforcement)
+	HISSuspectThreshold float64 `ini:"HIS_SUSPECT_THRESHOLD"` // score >= this → SUSPICIOUS (default 0.65)
+	HISBotThreshold     float64 `ini:"HIS_BOT_THRESHOLD"`     // score >= this → BOT (default 0.75)
+	HISCaptchaThreshold float64 `ini:"HIS_CAPTCHA_THRESHOLD"` // score >= this → require captcha (default 0.55)
 }

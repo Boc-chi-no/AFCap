@@ -4,6 +4,8 @@ import (
 	"afcap/lib/tool"
 	"afcap/setting"
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"afcap/fs"
 	"afcap/lib/lfs"
 	"afcap/log"
+	"afcap/model"
 	"afcap/service"
 	"afcap/store"
 
@@ -24,6 +27,13 @@ var (
 	router     *gin.Engine
 	svcCaptcha *service.CaptchaService
 	svcPayload *store.PayloadStore
+	sentinel   *service.Sentinel
+)
+
+const (
+	maxRequestBodyBytes = 256 << 10
+	maxRawQueryBytes    = 8 << 10
+	maxQueryParams      = 32
 )
 
 // InitController creates the Gin engine and applies middleware.
@@ -37,7 +47,20 @@ func InitController(cs *service.CaptchaService, ps *store.PayloadStore) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	// Initialize Sentinel for multi-signal risk assessment.
+	sentinel = service.NewSentinel(ps, setting.Cfg.AutoDifficulty)
+	// Start the background RPS bucket reset loop (resets every 60 seconds).
+	sentinel.StartRPSResetLoop(60 * time.Second)
+
 	router = gin.New()
+	trustedProxies, err := parseTrustedProxies(setting.Cfg.HTTP.TrustedProxies)
+	if err != nil {
+		panic(fmt.Sprintf("invalid TRUSTED_PROXIES: %v", err))
+	}
+	if err := router.SetTrustedProxies(trustedProxies); err != nil {
+		panic(fmt.Sprintf("configure TRUSTED_PROXIES: %v", err))
+	}
+	router.Use(RequestLimits())
 
 	if setting.Cfg.HTTP.LooseCORS {
 		router.Use(LooseCORS())
@@ -49,11 +72,16 @@ func InitController(cs *service.CaptchaService, ps *store.PayloadStore) {
 
 	router.Use(ReqLogger())
 
+	// Server load tracking middleware — must come before the rate limiter
+	// so that every request (including rate-limited ones) is counted.
+	router.Use(ServerLoadMiddleware(sentinel))
+
 	if setting.Cfg.HTTPLimiter.EnableLimiter {
 		router.Use(
 			NewLimiter(rate.Limit(setting.Cfg.HTTPLimiter.LimitRate),
 				setting.Cfg.HTTPLimiter.LimitBurst,
-				time.Duration(setting.Cfg.HTTPLimiter.Timeout)*time.Millisecond),
+				time.Duration(setting.Cfg.HTTPLimiter.Timeout)*time.Millisecond,
+				sentinel),
 		)
 	}
 
@@ -73,8 +101,8 @@ func InitRouter() {
 	setting.Cfg.HTTP.BasePath = BasePath
 
 	// Initialize controllers
-	challengeCtrl := NewChallengeController(svcCaptcha, svcPayload)
-	verifyCtrl := NewVerifyController(svcPayload)
+	challengeCtrl := NewChallengeController(svcCaptcha, svcPayload, sentinel)
+	verifyCtrl := NewVerifyController(svcPayload, sentinel)
 	verifySigCtrl := NewVerifySignatureController(svcPayload)
 
 	// Service Test Interface
@@ -115,13 +143,65 @@ func InitRouter() {
 // Matches AFCAP controller.RunServer() pattern.
 func RunServer() {
 	log.InfoPrint("Listening and serving HTTP on %s", setting.Cfg.HTTP.Listen)
-	err := router.Run(setting.Cfg.HTTP.Listen)
+	server := &http.Server{
+		Addr:              setting.Cfg.HTTP.Listen,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	err := server.ListenAndServe()
 	if err != nil {
 		log.PanicPrint("Start Web Server Fail: %s", err)
 	}
 }
 
+func parseTrustedProxies(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+
+	parts := strings.Split(raw, ",")
+	proxies := make([]string, 0, len(parts))
+	for _, part := range parts {
+		proxy := strings.TrimSpace(part)
+		if proxy == "" {
+			continue
+		}
+		if net.ParseIP(proxy) == nil {
+			if _, _, err := net.ParseCIDR(proxy); err != nil {
+				return nil, fmt.Errorf("%q is not an IP or CIDR", proxy)
+			}
+		}
+		proxies = append(proxies, proxy)
+	}
+	return proxies, nil
+}
+
 // ─── Middleware ────────────────────────────────────────────────────────────────
+
+func RequestLimits() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		rawQuery := c.Request.URL.RawQuery
+		if len(rawQuery) > maxRawQueryBytes ||
+			(rawQuery != "" && strings.Count(rawQuery, "&")+1 > maxQueryParams) {
+			model.ErrorJSON(c, http.StatusRequestURITooLong, "Query string is too large", "QUERY_TOO_LARGE")
+			c.Abort()
+			return
+		}
+		if c.Request.ContentLength > maxRequestBodyBytes {
+			model.ErrorJSON(c, http.StatusRequestEntityTooLarge, "Request body is too large", "BODY_TOO_LARGE")
+			c.Abort()
+			return
+		}
+		if c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
+		}
+		c.Next()
+	}
+}
 
 func ReqLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -151,7 +231,7 @@ func ReqLogger() gin.HandlerFunc {
 	}
 }
 
-func NewLimiter(reqRate rate.Limit, reqBurst int, reqTimeout time.Duration) gin.HandlerFunc {
+func NewLimiter(reqRate rate.Limit, reqBurst int, reqTimeout time.Duration, s *service.Sentinel) gin.HandlerFunc {
 	limiters := &sync.Map{}
 
 	return func(c *gin.Context) {
@@ -163,6 +243,10 @@ func NewLimiter(reqRate rate.Limit, reqBurst int, reqTimeout time.Duration) gin.
 			defer cancel()
 
 			if err := limit.(*rate.Limiter).Wait(ctx); err != nil {
+				// Record a penalty for rate-limit violations.
+				if s != nil {
+					s.RecordPenalty(c.ClientIP(), "rate_limited")
+				}
 				c.JSON(http.StatusTooManyRequests, gin.H{
 					"error":      "Too many requests",
 					"statusCode": 429,
@@ -171,6 +255,20 @@ func NewLimiter(reqRate rate.Limit, reqBurst int, reqTimeout time.Duration) gin.
 				return
 			}
 		}
+		c.Next()
+	}
+}
+
+// ServerLoadMiddleware tracks active connections and request counts
+// for the Sentinel's server-load adaptive difficulty.
+func ServerLoadMiddleware(s *service.Sentinel) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if s == nil {
+			c.Next()
+			return
+		}
+		s.TrackRequestStart()
+		defer s.TrackRequestEnd()
 		c.Next()
 	}
 }

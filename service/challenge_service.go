@@ -5,6 +5,7 @@ import (
 	"afcap/setting"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,21 +14,38 @@ import (
 	"afcap/store"
 
 	altcha "afcap/internal/altcha"
+	"github.com/google/uuid"
 )
+
+const (
+	challengeIDDataKey = "challengeId"
+	hisScoreDataKey    = "score"
+)
+
+var reservedChallengeDataKeys = map[string]struct{}{
+	"challengealgorithm": {}, "challengeid": {}, "origin": {}, "score": {},
+}
+
+func isReservedChallengeDataKey(key string) bool {
+	_, reserved := reservedChallengeDataKeys[strings.ToLower(key)]
+	return reserved
+}
 
 type ChallengeService struct {
 	hmacSecret    string
 	hmacKeySecret string
 	captchaSvc    *CaptchaService
 	store         *store.PayloadStore
+	sentinel      *Sentinel
 }
 
-func NewChallengeService(captchaSvc *CaptchaService, ps *store.PayloadStore) *ChallengeService {
+func NewChallengeService(captchaSvc *CaptchaService, ps *store.PayloadStore, sentinel *Sentinel) *ChallengeService {
 	return &ChallengeService{
 		hmacSecret:    setting.Cfg.Altcha.HMACSecret,
 		hmacKeySecret: setting.Cfg.Altcha.HMACKeySecret,
 		captchaSvc:    captchaSvc,
 		store:         ps,
+		sentinel:      sentinel,
 	}
 }
 
@@ -47,11 +65,29 @@ func (cs *ChallengeService) GenerateHISResponse() model.ChallengeResponseV2 {
 }
 
 // GenerateChallenge creates a PoW v2 challenge for POST /v1/challenge.
-func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ipAddress string) (model.ChallengeResponseV2, error) {
+// The optional r (*http.Request) is used by the Sentinel to analyse request headers.
+// The optional hisPayload carries behavioural biometrics from the ALTCHA widget.
+func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ipAddress string, r *http.Request, hisPayload *model.HISPayload) (model.ChallengeResponseV2, error) {
 	cfg := setting.Cfg.AutoDifficulty
 	baseCost := setting.Cfg.Altcha.Cost
 	cost := baseCost
 	needCaptcha := false
+
+	// HIS scoring — only evaluated when auto_difficulty is enabled.
+	hisScore := 0.0
+	hisLevel := 0
+	hisTh := getHISThresholds(cfg)
+	if cfg.Enabled && hisPayload != nil {
+		hisScore = ScoreHIS(hisPayload)
+		hisLevel = HISPenaltyLevel(hisScore, hisTh)
+	}
+	// nil payload with auto ON → ScoreHIS(nil) is never called; we set score=1.0 manually.
+	if cfg.Enabled && hisPayload == nil {
+		hisScore = 1.0
+		hisLevel = HISPenaltyLevel(hisScore, hisTh)
+	}
+	// Monitor mode: log but don't enforce.
+	isMonitor := cfg.HISMode == "monitor"
 
 	// Priority: client explicit difficulty=high > auto difficulty > fixed default
 	difficulty, hasDifficulty := customParams["difficulty"]
@@ -61,8 +97,18 @@ func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ip
 		// regardless of whether auto_difficulty is enabled or not.
 		needCaptcha = true
 		lvl, _ := cs.DetermineLevel(ipAddress)
+		if !isMonitor && hisLevel > lvl {
+			lvl = hisLevel
+		}
 		if lvl < 2 {
 			lvl = 2
+		}
+		// Sentinel can further escalate beyond the floor.
+		if cs.sentinel != nil && r != nil {
+			sentinelLevel, _ := cs.sentinel.AssessRisk(r, ipAddress)
+			if sentinelLevel > lvl {
+				lvl = sentinelLevel
+			}
 		}
 		multiplier := getTierCostMultiplier(cfg, lvl)
 		if multiplier < 1 {
@@ -72,7 +118,19 @@ func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ip
 	} else if cfg.Enabled {
 		// Auto difficulty is ON: determine level by IP frequency.
 		lvl, captcha := cs.DetermineLevel(ipAddress)
-		needCaptcha = captcha
+		if !isMonitor && hisLevel > lvl {
+			lvl = hisLevel
+		}
+		needCaptcha = captcha || (hisPayload == nil && !isMonitor) || (!isMonitor && hisScore >= hisTh.Captcha)
+
+		// Sentinel overlay: header risk, penalty, server load.
+		if cs.sentinel != nil && r != nil {
+			sentinelLevel, sentinelCaptcha := cs.sentinel.AssessRisk(r, ipAddress)
+			if sentinelLevel > lvl {
+				lvl = sentinelLevel
+			}
+			needCaptcha = needCaptcha || sentinelCaptcha
+		}
 
 		multiplier := getTierCostMultiplier(cfg, lvl)
 		if multiplier < 1 {
@@ -80,17 +138,32 @@ func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ip
 		}
 		cost = baseCost * multiplier
 	}
-	// else: auto OFF and no difficulty=high → fixed base cost, no captcha
+	// else: auto OFF → fixed base cost, no captcha (HIS also OFF)
 
 	counter := 5000 + rand.IntN(5000)
 	algorithm := setting.Cfg.Altcha.Algorithm
 	keyLength := setting.Cfg.Altcha.KeyLength
 	expiresIn := setting.Cfg.Altcha.ExpiresIn
 
-	// Build data map from custom params
-	data := make(map[string]interface{})
+	challengeID := uuid.NewString()
+
+	// Preserve the legacy flat data format for ordinary custom parameters.
+	// Collisions with server-owned fields are discarded so they cannot alter
+	// signed challenge metadata.
+	data := map[string]interface{}{
+		challengeIDDataKey: challengeID,
+	}
 	for k, v := range customParams {
+		if isReservedChallengeDataKey(k) {
+			continue
+		}
 		data[k] = v
+	}
+
+	// Embed HIS score into the signed challenge data so verify can read it.
+	// The data map is HMAC-signed — the client cannot tamper with it.
+	if cfg.Enabled {
+		data[hisScoreDataKey] = fmt.Sprintf("%.4f", hisScore)
 	}
 
 	expiresAt := time.Now().Add(time.Duration(expiresIn) * time.Second)
@@ -118,19 +191,19 @@ func (cs *ChallengeService) GenerateChallenge(customParams map[string]string, ip
 		Signature:  challenge.Signature,
 	}
 
-	// Generate captcha image when needed
+	// Generate captcha image when needed and persist state for every challenge.
+	ttl := time.Duration(expiresIn) * time.Second
 	if needCaptcha {
-		ttl := time.Duration(expiresIn) * time.Second
-		b64, _, err := cs.captchaSvc.Generate(challenge.Parameters.Salt, ttl)
+		b64, _, err := cs.captchaSvc.Generate(challengeID, ttl)
 		if err != nil {
-			log.ErrorPrint("Captcha generation failed: %v", err)
-			// Continue without captcha rather than failing the whole challenge
-		} else {
-			resp.CodeChallenge = &model.CodeChallengeResult{
-				Image:  b64,
-				Length: -1,
-			}
+			return model.ChallengeResponseV2{}, fmt.Errorf("captcha generation failed: %w", err)
 		}
+		resp.CodeChallenge = &model.CodeChallengeResult{
+			Image:  b64,
+			Length: -1,
+		}
+	} else if err := cs.store.SaveChallengeState(challengeID, store.ChallengeState{}, ttl); err != nil {
+		return model.ChallengeResponseV2{}, fmt.Errorf("save challenge state: %w", err)
 	}
 
 	return resp, nil
@@ -227,4 +300,20 @@ func getDeriveKeyFunc(algorithm string) altcha.DeriveKeyFunc {
 	default:
 		return altcha.DeriveKeyPBKDF2()
 	}
+}
+
+// getHISThresholds extracts HIS thresholds from config, falling back to defaults
+// for any zero values (which indicate the config key was not set).
+func getHISThresholds(cfg model.AutoDifficultyConfig) HISScoreThresholds {
+	th := DefaultHISThresholds()
+	if cfg.HISCaptchaThreshold > 0 {
+		th.Captcha = cfg.HISCaptchaThreshold
+	}
+	if cfg.HISSuspectThreshold > 0 {
+		th.Suspect = cfg.HISSuspectThreshold
+	}
+	if cfg.HISBotThreshold > 0 {
+		th.Bot = cfg.HISBotThreshold
+	}
+	return th
 }

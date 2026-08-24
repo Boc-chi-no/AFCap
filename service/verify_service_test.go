@@ -6,13 +6,16 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"afcap/internal/altcha"
 	"afcap/model"
 	"afcap/setting"
+	"afcap/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -31,6 +34,7 @@ func TestVerify_FullRoundtrip(t *testing.T) {
 	expiresIn := setting.Cfg.Altcha.ExpiresIn
 
 	counter := 0
+	challengeID := "full-roundtrip-id"
 	expiresAt := time.Now().Add(time.Duration(expiresIn) * time.Second)
 	deriveKey := getDeriveKeyFunc(algorithm)
 
@@ -44,6 +48,7 @@ func TestVerify_FullRoundtrip(t *testing.T) {
 		HMACSignatureSecret:    hmacSecret,
 		HMACKeySignatureSecret: hmacKeySecret,
 		ExpiresAt:              &expiresAt,
+		Data:                   map[string]interface{}{challengeIDDataKey: challengeID},
 	})
 	if err != nil {
 		t.Fatalf("CreateChallenge: %v", err)
@@ -61,6 +66,9 @@ func TestVerify_FullRoundtrip(t *testing.T) {
 	}
 	if solution == nil {
 		t.Fatal("SolveChallenge returned nil solution")
+	}
+	if err := ps.SaveChallengeState(challengeID, store.ChallengeState{}, time.Duration(expiresIn)*time.Second); err != nil {
+		t.Fatalf("SaveChallengeState: %v", err)
 	}
 
 	// 3. Build the payload (base64-encoded JSON).
@@ -93,6 +101,12 @@ func TestVerify_FullRoundtrip(t *testing.T) {
 	}
 	if resp.VerificationData == "" {
 		t.Error("VerificationData should not be empty on success")
+	}
+	if resp.ID != challengeID {
+		t.Errorf("response ID = %q, want challenge ID %q", resp.ID, challengeID)
+	}
+	if !strings.Contains(resp.VerificationData, "challengeId="+challengeID) {
+		t.Errorf("VerificationData does not contain challengeId=%q: %s", challengeID, resp.VerificationData)
 	}
 }
 
@@ -145,7 +159,7 @@ func TestVerifySignature_Valid(t *testing.T) {
 	// Build a valid server signature payload.
 	expireAt := time.Now().Add(90 * time.Second).Unix()
 	vd := fmt.Sprintf(
-		"verified=true&expire=%d&ipAddress=127.0.0.1&origin=test&score=0&penalty=0&classification=GOOD",
+		"verified=true&expire=%d&challengeId=challenge-test&ipAddress=127.0.0.1&origin=test&score=0&penalty=0&classification=GOOD",
 		expireAt,
 	)
 	sig := computeServerSignature(vd, hmacSecret)
@@ -166,6 +180,9 @@ func TestVerifySignature_Valid(t *testing.T) {
 	}
 	if !resp.Verified {
 		t.Errorf("Expected verified=true, got false. Reason: %s", resp.Reason)
+	}
+	if resp.VerificationData == nil || resp.VerificationData.Extra["challengeId"] != "challenge-test" {
+		t.Fatalf("expected extra.challengeId, got %#v", resp.VerificationData)
 	}
 }
 
@@ -210,6 +227,39 @@ func TestVerifySignature_Duplicate(t *testing.T) {
 	}
 	if resp2.Reason != "PAYLOAD_ALREADY_USED" {
 		t.Errorf("Second call: Reason = %q, want PAYLOAD_ALREADY_USED", resp2.Reason)
+	}
+}
+
+func TestVerifySignature_ReplayStoreErrorFailsClosed(t *testing.T) {
+	bs, err := store.NewBadgerStore("", true)
+	if err != nil {
+		t.Fatalf("NewBadgerStore: %v", err)
+	}
+	ps := store.NewPayloadStore(bs)
+	vs := NewVerifyService(ps)
+
+	expireAt := time.Now().Add(90 * time.Second).Unix()
+	vd := fmt.Sprintf("verified=true&expire=%d&ipAddress=127.0.0.1&origin=test&score=0&penalty=0&classification=GOOD", expireAt)
+	serverPayload := altcha.ServerSignaturePayload{
+		Algorithm:        altcha.SHA256,
+		VerificationData: vd,
+		Signature:        computeServerSignature(vd, setting.Cfg.Altcha.HMACSecret),
+		Verified:         true,
+	}
+	encoded, err := json.Marshal(serverPayload)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if err := bs.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	resp, err := vs.VerifySignature(json.RawMessage(encoded))
+	if err == nil {
+		t.Fatal("expected replay store error")
+	}
+	if resp.Verified {
+		t.Fatal("storage failure must not return verified=true")
 	}
 }
 
@@ -380,7 +430,7 @@ func TestFailResponse(t *testing.T) {
 
 // buildVerifiedPayload is a helper that creates a challenge, solves it, and
 // returns the VerifyRequest payload ready for submission.
-func buildVerifiedPayload(t *testing.T) (model.VerifyRequest, *altcha.Challenge, string) {
+func buildVerifiedPayload(t *testing.T, ps *store.PayloadStore, state *store.ChallengeState) (model.VerifyRequest, *altcha.Challenge, string) {
 	t.Helper()
 	hmacSecret := setting.Cfg.Altcha.HMACSecret
 	hmacKeySecret := setting.Cfg.Altcha.HMACKeySecret
@@ -390,6 +440,7 @@ func buildVerifiedPayload(t *testing.T) (model.VerifyRequest, *altcha.Challenge,
 	expiresIn := setting.Cfg.Altcha.ExpiresIn
 
 	counter := 0
+	challengeID := "verified-payload-id"
 	expiresAt := time.Now().Add(time.Duration(expiresIn) * time.Second)
 	deriveKey := getDeriveKeyFunc(algorithm)
 
@@ -402,6 +453,7 @@ func buildVerifiedPayload(t *testing.T) (model.VerifyRequest, *altcha.Challenge,
 		HMACSignatureSecret:    hmacSecret,
 		HMACKeySignatureSecret: hmacKeySecret,
 		ExpiresAt:              &expiresAt,
+		Data:                   map[string]interface{}{challengeIDDataKey: challengeID},
 	})
 	if err != nil {
 		t.Fatalf("CreateChallenge: %v", err)
@@ -426,23 +478,23 @@ func buildVerifiedPayload(t *testing.T) (model.VerifyRequest, *altcha.Challenge,
 		t.Fatalf("json.Marshal payload: %v", err)
 	}
 	payloadB64 := base64.StdEncoding.EncodeToString(payloadJSON)
+	if state != nil {
+		if err := ps.SaveChallengeState(challengeID, *state, time.Duration(expiresIn)*time.Second); err != nil {
+			t.Fatalf("SaveChallengeState: %v", err)
+		}
+	}
 
 	return model.VerifyRequest{
 		Payload: json.RawMessage(fmt.Sprintf("%q", payloadB64)),
-	}, &challenge, challenge.Parameters.Salt
+	}, &challenge, challengeID
 }
 
 func TestVerify_CorrectCaptchaCode(t *testing.T) {
 	ps := newTestPayloadStore(t)
 	vs := NewVerifyService(ps)
 
-	req, _, salt := buildVerifiedPayload(t)
-
-	// Store the correct captcha answer for this salt.
 	expectedAnswer := "Ab3x"
-	if err := ps.SaveCaptchaAnswer(salt, expectedAnswer, 5*time.Minute); err != nil {
-		t.Fatalf("SaveCaptchaAnswer: %v", err)
-	}
+	req, _, _ := buildVerifiedPayload(t, ps, &store.ChallengeState{CaptchaRequired: true, CaptchaAnswer: expectedAnswer})
 
 	// Submit with the correct code.
 	req.Code = expectedAnswer
@@ -459,12 +511,7 @@ func TestVerify_IncorrectCaptchaCode(t *testing.T) {
 	ps := newTestPayloadStore(t)
 	vs := NewVerifyService(ps)
 
-	req, _, salt := buildVerifiedPayload(t)
-
-	// Store the correct captcha answer.
-	if err := ps.SaveCaptchaAnswer(salt, "Ab3x", 5*time.Minute); err != nil {
-		t.Fatalf("SaveCaptchaAnswer: %v", err)
-	}
+	req, _, _ := buildVerifiedPayload(t, ps, &store.ChallengeState{CaptchaRequired: true, CaptchaAnswer: "Ab3x"})
 
 	// Submit with the wrong code.
 	req.Code = "WRONG"
@@ -484,7 +531,7 @@ func TestVerify_ExpiredCaptchaAnswer(t *testing.T) {
 	ps := newTestPayloadStore(t)
 	vs := NewVerifyService(ps)
 
-	req, _, _ := buildVerifiedPayload(t)
+	req, _, _ := buildVerifiedPayload(t, ps, nil)
 
 	// Do NOT store any captcha answer — simulate expired/missing.
 	req.Code = "anything"
@@ -495,8 +542,22 @@ func TestVerify_ExpiredCaptchaAnswer(t *testing.T) {
 	if resp.Verified {
 		t.Error("Expected verified=false for missing captcha answer")
 	}
-	if resp.Reason != "Captcha answer expired or not found" {
-		t.Errorf("Reason = %q, want %q", resp.Reason, "Captcha answer expired or not found")
+	if resp.Reason != "Challenge state expired or not found" {
+		t.Errorf("Reason = %q, want %q", resp.Reason, "Challenge state expired or not found")
+	}
+}
+
+func TestVerify_MissingRequiredCaptchaCode(t *testing.T) {
+	ps := newTestPayloadStore(t)
+	vs := NewVerifyService(ps)
+	req, _, _ := buildVerifiedPayload(t, ps, &store.ChallengeState{CaptchaRequired: true, CaptchaAnswer: "Ab3x"})
+
+	resp, err := vs.Verify(req, "127.0.0.1", "http://localhost")
+	if err != nil {
+		t.Fatalf("Verify returned error: %v", err)
+	}
+	if resp.Verified || resp.Reason != "Captcha answer is required" {
+		t.Fatalf("expected required captcha rejection, got verified=%v reason=%q", resp.Verified, resp.Reason)
 	}
 }
 
@@ -508,7 +569,7 @@ func TestVerify_ReplayProtection(t *testing.T) {
 	ps := newTestPayloadStore(t)
 	vs := NewVerifyService(ps)
 
-	req, _, _ := buildVerifiedPayload(t)
+	req, _, _ := buildVerifiedPayload(t, ps, &store.ChallengeState{})
 
 	// First call: should succeed.
 	resp1, err := vs.Verify(req, "127.0.0.1", "http://localhost")
@@ -529,5 +590,15 @@ func TestVerify_ReplayProtection(t *testing.T) {
 	}
 	if resp2.Reason != "This payload has already been verified" {
 		t.Errorf("Second call: Reason = %q, want %q", resp2.Reason, "This payload has already been verified")
+	}
+}
+
+func TestVerify_ReplayKeyDoesNotDependOnCounter(t *testing.T) {
+	ps := newTestPayloadStore(t)
+	if err := ps.MarkPayloadUsed("signed-id", time.Minute); err != nil {
+		t.Fatalf("first MarkPayloadUsed: %v", err)
+	}
+	if err := ps.MarkPayloadUsed("signed-id", time.Minute); !errors.Is(err, store.ErrAlreadyUsed) {
+		t.Fatalf("replay with the same signed id = %v, want ErrAlreadyUsed", err)
 	}
 }

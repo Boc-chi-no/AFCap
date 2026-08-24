@@ -74,6 +74,7 @@ override_ini "EXPIRES_IN"           "$AFCAP_EXPIRES_IN"
 # HTTP
 override_ini "BASE_HOST"            "$AFCAP_BASE_HOST"
 override_ini "BASE_PATH"            "$AFCAP_BASE_PATH"
+override_ini "TRUSTED_PROXIES"      "$AFCAP_TRUSTED_PROXIES"
 override_ini "DISABLE_STATIC_FILES_DIR_EMBED" "$AFCAP_DISABLE_STATIC_FILES_DIR_EMBED"
 override_ini "STATIC_FILES_DIR_URI" "$AFCAP_STATIC_FILES_DIR_URI"
 override_ini "LOOSE_CORS"           "$AFCAP_LOOSE_CORS"
@@ -90,6 +91,14 @@ override_ini "PATH"                 "$AFCAP_DB_PATH"
 
 # Auto Difficulty
 override_ini "ENABLED"              "$AFCAP_AUTO_DIFFICULTY_ENABLED"
+override_ini "HEADER_CHECK"          "$AFCAP_HEADER_CHECK"
+override_ini "IP_PENALTY"            "$AFCAP_IP_PENALTY"
+override_ini "PENALTY_TTL"           "$AFCAP_PENALTY_TTL"
+override_ini "PENALTY_MAX_LEVEL"     "$AFCAP_PENALTY_MAX_LEVEL"
+override_ini "HIS_MODE"              "$AFCAP_HIS_MODE"
+override_ini "HIS_SUSPECT_THRESHOLD" "$AFCAP_HIS_SUSPECT_THRESHOLD"
+override_ini "HIS_BOT_THRESHOLD"     "$AFCAP_HIS_BOT_THRESHOLD"
+override_ini "HIS_CAPTCHA_THRESHOLD" "$AFCAP_HIS_CAPTCHA_THRESHOLD"
 override_ini "WINDOW_SHORT"         "$AFCAP_WINDOW_SHORT"
 override_ini "WINDOW_SHORT_LIMIT"   "$AFCAP_WINDOW_SHORT_LIMIT"
 override_ini "WINDOW_LONG"          "$AFCAP_WINDOW_LONG"
@@ -103,6 +112,8 @@ override_ini "TIER_1_COST_MULTIPLIER" "$AFCAP_TIER_1_COST_MULTIPLIER"
 override_ini "TIER_2_COST_MULTIPLIER" "$AFCAP_TIER_2_COST_MULTIPLIER"
 override_ini "TIER_3_COST_MULTIPLIER" "$AFCAP_TIER_3_COST_MULTIPLIER"
 override_ini "TIER_4_COST_MULTIPLIER" "$AFCAP_TIER_4_COST_MULTIPLIER"
+override_ini "SERVER_LOAD_CONN_HIGH" "$AFCAP_SERVER_LOAD_CONN_HIGH"
+override_ini "SERVER_LOAD_RPS_HIGH"  "$AFCAP_SERVER_LOAD_RPS_HIGH"
 
 # -------------------------------------------------------------------
 # 4. Start the server

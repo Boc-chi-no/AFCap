@@ -55,17 +55,20 @@ func TestCaptchaService_Generate(t *testing.T) {
 		t.Errorf("answer length = %d, want > 0", length)
 	}
 
-	// 4. The answer should be stored in the PayloadStore and retrievable.
-	answer, err := ps.GetCaptchaAnswer(salt)
+	// 4. Captcha requirements and the answer are stored together by signed ID.
+	state, err := ps.GetChallengeState(salt)
 	if err != nil {
-		t.Fatalf("GetCaptchaAnswer: %v", err)
+		t.Fatalf("GetChallengeState: %v", err)
 	}
-	if answer == "" {
+	if !state.CaptchaRequired {
+		t.Error("Stored challenge should require captcha")
+	}
+	if state.CaptchaAnswer == "" {
 		t.Error("Stored captcha answer should not be empty")
 	}
-	if len(answer) != length {
+	if len(state.CaptchaAnswer) != length {
 		t.Errorf("Stored answer length = %d, reported length = %d; should match",
-			len(answer), length)
+			len(state.CaptchaAnswer), length)
 	}
 }
 

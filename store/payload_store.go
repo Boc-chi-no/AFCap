@@ -1,8 +1,7 @@
 package store
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -18,6 +17,11 @@ var (
 
 type PayloadStore struct {
 	store *BadgerStore
+}
+
+type ChallengeState struct {
+	CaptchaRequired bool   `json:"captchaRequired"`
+	CaptchaAnswer   string `json:"captchaAnswer,omitempty"`
 }
 
 func NewPayloadStore(s *BadgerStore) *PayloadStore {
@@ -50,13 +54,37 @@ func (ps *PayloadStore) GetCaptchaAnswer(salt string) (string, error) {
 	return string(val), nil
 }
 
-// MarkPayloadUsed records a payload as used to prevent replay attacks.
+// SaveChallengeState stores server-side state for a signed challenge ID.
+func (ps *PayloadStore) SaveChallengeState(id string, state ChallengeState, ttl time.Duration) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return ps.store.Set("challenge:"+id, data, ttl)
+}
+
+// GetChallengeState retrieves server-side state for a signed challenge ID.
+func (ps *PayloadStore) GetChallengeState(id string) (ChallengeState, error) {
+	data, err := ps.store.Get("challenge:" + id)
+	if err != nil {
+		if errors.Is(err, badger.ErrKeyNotFound) {
+			return ChallengeState{}, ErrNotFound
+		}
+		return ChallengeState{}, err
+	}
+
+	var state ChallengeState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return ChallengeState{}, err
+	}
+	return state, nil
+}
+
+// MarkPayloadUsed records a signed challenge ID as used to prevent replay attacks.
 // Returns ErrAlreadyUsed if the payload was previously consumed.
 // Uses a single atomic transaction to prevent TOCTOU races.
-func (ps *PayloadStore) MarkPayloadUsed(signature, derivedKey string, ttl time.Duration) error {
-	hash := sha256.Sum256([]byte(signature + ":" + derivedKey))
-	key := "used:" + hex.EncodeToString(hash[:])
-
+func (ps *PayloadStore) MarkPayloadUsed(challengeID string, ttl time.Duration) error {
+	key := "used:" + challengeID
 	inserted, err := ps.store.CheckAndSet(key, []byte("1"), ttl)
 	if err != nil {
 		return err

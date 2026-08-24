@@ -4,6 +4,8 @@ import (
 	"afcap/lib/tool"
 	"afcap/setting"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -19,9 +21,9 @@ type ChallengeController struct {
 	svc *service.ChallengeService
 }
 
-func NewChallengeController(captchaSvc *service.CaptchaService, ps *store.PayloadStore) *ChallengeController {
+func NewChallengeController(captchaSvc *service.CaptchaService, ps *store.PayloadStore, sentinel *service.Sentinel) *ChallengeController {
 	return &ChallengeController{
-		svc: service.NewChallengeService(captchaSvc, ps),
+		svc: service.NewChallengeService(captchaSvc, ps, sentinel),
 	}
 }
 
@@ -52,17 +54,23 @@ func (cc *ChallengeController) HandleGET(c *gin.Context) {
 }
 
 // HandlePOST generates a PoW v2 challenge.
-// It accepts an optional HIS payload in the body (currently received but not analyzed).
+// It accepts an optional HIS payload in the body for behavioural scoring.
 // Custom parameters are passed as URL query params prefixed with "params."
 func (cc *ChallengeController) HandlePOST(c *gin.Context) {
-	// Accept HIS payload (received but not processed yet)
 	var hisReq model.ChallengePOSTRequest
-	_ = c.ShouldBindJSON(&hisReq) // ignore bind errors — HIS is optional
+	if err := c.ShouldBindJSON(&hisReq); err != nil && !errors.Is(err, io.EOF) {
+		model.ErrorJSON(c, http.StatusBadRequest, "Invalid request body", "BAD_REQUEST")
+		return
+	}
+	if !validHISPayload(hisReq.HIS) {
+		model.ErrorJSON(c, http.StatusBadRequest, "HIS payload is too large", "HIS_TOO_LARGE")
+		return
+	}
 
 	customParams := parseCustomParams(c)
 	ipAddress := c.ClientIP()
 
-	resp, err := cc.svc.GenerateChallenge(customParams, ipAddress)
+	resp, err := cc.svc.GenerateChallenge(customParams, ipAddress, c.Request, hisReq.HIS)
 	if err != nil {
 		log.ErrorPrint("GenerateChallenge error: %v", err)
 		model.ErrorJSON(c, http.StatusInternalServerError, "Failed to generate challenge", "CHALLENGE_ERROR")
@@ -73,6 +81,10 @@ func (cc *ChallengeController) HandlePOST(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+func validHISPayload(his *model.HISPayload) bool {
+	return service.ValidHISPayload(his)
+}
+
 // parseCustomParams extracts params.* query parameters from the request.
 func parseCustomParams(c *gin.Context) map[string]string {
 	customParams := make(map[string]string)
@@ -80,7 +92,7 @@ func parseCustomParams(c *gin.Context) map[string]string {
 	for key, values := range c.Request.URL.Query() {
 		if strings.HasPrefix(key, "params.") {
 			paramName := strings.TrimPrefix(key, "params.")
-			if paramName == "" || len(paramName) > 20 {
+			if !validCustomParamName(paramName) || isReservedCustomParam(paramName) {
 				continue
 			}
 			if len(values) == 0 || len(values[0]) > 100 {
@@ -94,4 +106,27 @@ func parseCustomParams(c *gin.Context) map[string]string {
 		}
 	}
 	return customParams
+}
+
+func validCustomParamName(name string) bool {
+	if name == "" || len(name) > 20 {
+		return false
+	}
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isReservedCustomParam(name string) bool {
+	_, reserved := reservedCustomParams[strings.ToLower(name)]
+	return reserved
+}
+
+var reservedCustomParams = map[string]struct{}{
+	"challengealgorithm": {}, "challengeid": {}, "origin": {}, "score": {},
 }

@@ -12,13 +12,24 @@ import (
 )
 
 type VerifyController struct {
-	svc *service.VerifyService
+	svc      *service.VerifyService
+	sentinel *service.Sentinel
 }
 
-func NewVerifyController(ps *store.PayloadStore) *VerifyController {
+func NewVerifyController(ps *store.PayloadStore, sentinel *service.Sentinel) *VerifyController {
 	return &VerifyController{
-		svc: service.NewVerifyService(ps),
+		svc:      service.NewVerifyService(ps),
+		sentinel: sentinel,
 	}
+}
+
+// penalizableReasons lists the verify failure reasons that indicate
+// suspicious client behaviour and should trigger a Sentinel penalty.
+var penalizableReasons = map[string]bool{
+	"INVALID_SOLUTION":     true,
+	"INVALID_PAYLOAD":      true,
+	"CAPTCHA_INCORRECT":    true,
+	"PAYLOAD_ALREADY_USED": true,
 }
 
 // HandleVerify processes the client's ALTCHA payload submission.
@@ -46,6 +57,13 @@ func (vc *VerifyController) HandleVerify(c *gin.Context) {
 		log.ErrorPrint("Verify error: %v", err)
 		model.ErrorJSON(c, http.StatusInternalServerError, "Verification error", "VERIFY_ERROR")
 		return
+	}
+
+	// Record a penalty if the verification failed for a suspicious reason.
+	if !resp.Verified && vc.sentinel != nil {
+		if penalizableReasons[resp.Reason] {
+			vc.sentinel.RecordPenalty(ipAddress, "verify_failed:"+resp.Reason)
+		}
 	}
 
 	c.JSON(http.StatusOK, resp)

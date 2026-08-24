@@ -44,6 +44,11 @@ func setupTestConfig() {
 			Tier2CostMultiplier: 4,
 			Tier3CostMultiplier: 8,
 			Tier4CostMultiplier: 16,
+			// Sentinel fields (disabled in tests by not creating a Sentinel)
+			PenaltyTTL:         3600,
+			PenaltyMaxLevel:    4,
+			ServerLoadConnHigh: 100,
+			ServerLoadRPSHigh:  50,
 		},
 	}
 }
@@ -88,7 +93,7 @@ func TestGenerateHISResponse_EmptyBaseHost(t *testing.T) {
 	}()
 
 	ps := newTestPayloadStore(t)
-	cs := NewChallengeService(nil, ps)
+	cs := NewChallengeService(nil, ps, nil)
 	resp := cs.GenerateHISResponse()
 
 	if resp.HIS == nil {
@@ -109,7 +114,7 @@ func TestGenerateHISResponse_WithBaseHost(t *testing.T) {
 	defer func() { setting.Cfg.HTTP.BaseHost = "" }()
 
 	ps := newTestPayloadStore(t)
-	cs := NewChallengeService(nil, ps)
+	cs := NewChallengeService(nil, ps, nil)
 	resp := cs.GenerateHISResponse()
 
 	if resp.HIS == nil {
@@ -135,28 +140,16 @@ func TestGenerateChallenge_AutoDifficultyOn(t *testing.T) {
 
 	ps := newTestPayloadStore(t)
 	captchaSvc := NewCaptchaService(ps)
-	cs := NewChallengeService(captchaSvc, ps)
+	cs := NewChallengeService(captchaSvc, ps, nil)
 
-	resp, err := cs.GenerateChallenge(map[string]string{}, "10.0.0.50")
+	// Missing HIS with auto_difficulty ON is a bot signal → captcha required.
+	resp, err := cs.GenerateChallenge(map[string]string{}, "10.0.0.50", nil, nil)
 	if err != nil {
 		t.Fatalf("GenerateChallenge failed: %v", err)
 	}
 
-	expectedCost := setting.Cfg.Altcha.Cost // 200 * 1
-	if resp.Parameters == nil {
-		t.Fatal("Parameters should not be nil")
-	}
-	params, ok := resp.Parameters.(altcha.ChallengeParameters)
-	if !ok {
-		t.Fatalf("Parameters type = %T, want altcha.ChallengeParameters", resp.Parameters)
-	}
-	if params.Cost != expectedCost {
-		t.Errorf("Cost = %d, want %d", params.Cost, expectedCost)
-	}
-
-	// Level 0, fresh IP -> no captcha.
-	if resp.CodeChallenge != nil {
-		t.Error("CodeChallenge should be nil for fresh IP at level 0")
+	if resp.CodeChallenge == nil {
+		t.Error("CodeChallenge should NOT be nil when HIS is missing (bot signal)")
 	}
 }
 
@@ -167,11 +160,15 @@ func TestGenerateChallenge_AutoOn_HighOverridesAuto(t *testing.T) {
 
 	ps := newTestPayloadStore(t)
 	captchaSvc := NewCaptchaService(ps)
-	cs := NewChallengeService(captchaSvc, ps)
+	cs := NewChallengeService(captchaSvc, ps, nil)
 
-	// Fresh IP with auto ON would normally get level=0, no captcha.
+	// Fresh IP with human HIS + auto ON would normally get level=0, no captcha.
 	// But difficulty=high should override: force captcha + at least TIER_2 cost.
-	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, "10.0.0.55")
+	humanHIS := &model.HISPayload{
+		Pointer: humanPointer(), Scroll: humanScroll(),
+		Focus: humanFocus(), MaxTouchPoints: 0, Time: 6000,
+	}
+	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, "10.0.0.55", nil, humanHIS)
 	if err != nil {
 		t.Fatalf("GenerateChallenge failed: %v", err)
 	}
@@ -195,10 +192,10 @@ func TestGenerateChallenge_AutoDifficultyOff_LegacyCaptcha(t *testing.T) {
 
 	ps := newTestPayloadStore(t)
 	captchaSvc := NewCaptchaService(ps)
-	cs := NewChallengeService(captchaSvc, ps)
+	cs := NewChallengeService(captchaSvc, ps, nil)
 
 	// difficulty=high must trigger captcha in legacy mode.
-	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, "10.0.0.60")
+	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, "10.0.0.60", nil, nil)
 	if err != nil {
 		t.Fatalf("GenerateChallenge failed: %v", err)
 	}
@@ -233,14 +230,14 @@ func TestGenerateChallenge_LegacyHigh_EscalatesTier(t *testing.T) {
 
 	ps := newTestPayloadStore(t)
 	captchaSvc := NewCaptchaService(ps)
-	cs := NewChallengeService(captchaSvc, ps)
+	cs := NewChallengeService(captchaSvc, ps, nil)
 
 	baseCost := setting.Cfg.Altcha.Cost
 	cfg := setting.Cfg.AutoDifficulty
 	ip := "10.0.0.70"
 
 	// Fresh IP: should get TIER_2 (minimum floor for legacy high).
-	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip)
+	resp, err := cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip, nil, nil)
 	if err != nil {
 		t.Fatalf("GenerateChallenge failed: %v", err)
 	}
@@ -254,11 +251,11 @@ func TestGenerateChallenge_LegacyHigh_EscalatesTier(t *testing.T) {
 	// DetermineLevel was already called once above (longCount=1).
 	// We need longCount > cfg.Tier3Threshold = 30, so we need 30 more calls.
 	for i := 0; i < cfg.Tier3Threshold; i++ {
-		cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip)
+		cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip, nil, nil)
 	}
 
 	// Now longCount should be cfg.Tier3Threshold+1 = 31 → TIER_3.
-	resp, err = cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip)
+	resp, err = cs.GenerateChallenge(map[string]string{"difficulty": "high"}, ip, nil, nil)
 	if err != nil {
 		t.Fatalf("GenerateChallenge failed: %v", err)
 	}
@@ -280,7 +277,7 @@ func TestDetermineLevel(t *testing.T) {
 	defer func() { setting.Cfg.AutoDifficulty.Enabled = origEnabled }()
 
 	ps := newTestPayloadStore(t)
-	cs := NewChallengeService(nil, ps)
+	cs := NewChallengeService(nil, ps, nil)
 
 	type expected struct {
 		level       int

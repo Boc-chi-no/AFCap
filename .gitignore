@@ -60,3 +60,6 @@ go.work.sum
 
 # Go statik
 /fs/statik.go
+
+# Build binary
+/afcap

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"afcap/store"
 
 	altcha "afcap/internal/altcha"
+
 	"github.com/google/uuid"
 )
 
@@ -69,25 +71,31 @@ func (vs *VerifyService) Verify(req model.VerifyRequest, ipAddress, origin strin
 		return vs.failResponse("INVALID_SOLUTION", "Invalid PoW solution"), nil
 	}
 
-	// 3. Verify code challenge answer (if client submitted a code)
-	if req.Code != "" {
-		salt := payload.Challenge.Parameters.Salt
-		expected, err := vs.store.GetCaptchaAnswer(salt)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return vs.failResponse("CAPTCHA_EXPIRED", "Captcha answer expired or not found"), nil
-			}
-			return vs.failResponse("INTERNAL_ERROR", "Internal error"), nil
+	// 3. Resolve server-side state using the ID covered by the challenge HMAC.
+	challengeID, ok := challengeDataString(payload.Challenge.Parameters.Data, challengeIDDataKey)
+	if !ok || challengeID == "" {
+		return vs.failResponse("INVALID_CHALLENGE", "Challenge ID is missing"), nil
+	}
+	challengeState, err := vs.store.GetChallengeState(challengeID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return vs.failResponse("CHALLENGE_EXPIRED", "Challenge state expired or not found"), nil
 		}
-		if strings.TrimSpace(req.Code) != strings.TrimSpace(expected) {
+		return vs.failResponse("INTERNAL_ERROR", "Internal error"), nil
+	}
+
+	if challengeState.CaptchaRequired {
+		if strings.TrimSpace(req.Code) == "" {
+			return vs.failResponse("CAPTCHA_REQUIRED", "Captcha answer is required"), nil
+		}
+		if strings.TrimSpace(req.Code) != strings.TrimSpace(challengeState.CaptchaAnswer) {
 			return vs.failResponse("CAPTCHA_INCORRECT", "Incorrect captcha answer"), nil
 		}
 	}
 
 	// 4. Replay protection
-	payloadID := fmt.Sprintf("%s:%d", payload.Challenge.Signature, payload.Solution.Counter)
 	ttl := time.Duration(setting.Cfg.Altcha.ExpiresIn) * time.Second
-	if err := vs.store.MarkPayloadUsed(payloadID, payload.Solution.DerivedKey, ttl); err != nil {
+	if err := vs.store.MarkPayloadUsed(challengeID, ttl); err != nil {
 		if errors.Is(err, store.ErrAlreadyUsed) {
 			return vs.failResponse("PAYLOAD_ALREADY_USED", "This payload has already been verified"), nil
 		}
@@ -95,30 +103,61 @@ func (vs *VerifyService) Verify(req model.VerifyRequest, ipAddress, origin strin
 	}
 
 	// 5. Build verificationData (URL-encoded)
-	verified := true
-	verifyID := uuid.New().String()
 	expireAt := time.Now().Add(ttl).Unix()
 
 	params := url.Values{}
-	params.Set("verified", strconv.FormatBool(verified))
+	params.Set("verified", "true")
 	params.Set("challengeAlgorithm", algorithm)
 	params.Set("expire", strconv.FormatInt(expireAt, 10))
-	params.Set("id", verifyID)
+	params.Set("challengeId", challengeID)
 	params.Set("ipAddress", ipAddress)
 	params.Set("origin", origin)
-	params.Set("score", "0")
-	params.Set("penalty", "0")
-	params.Set("classification", "GOOD")
 	params.Set("time", strconv.FormatInt(time.Now().Unix(), 10))
+	if err := addFieldsVerificationData(params, req.Fields); err != nil {
+		return vs.failResponse("INVALID_FIELDS", "Invalid fields"), nil
+	}
 
-	// Include custom data params from the challenge
+	// Preserve ordinary custom fields and namespace legacy nested collisions.
+	hisScoreStr := ""
 	if payload.Challenge.Parameters.Data != nil {
-		for k, v := range payload.Challenge.Parameters.Data {
-			if strVal, ok := v.(string); ok {
-				params.Set(k, strVal)
+		hisScoreStr, _ = challengeDataString(payload.Challenge.Parameters.Data, hisScoreDataKey)
+		for key, value := range payload.Challenge.Parameters.Data {
+			if key == challengeIDDataKey || key == hisScoreDataKey {
+				continue
+			}
+			if strVal, ok := value.(string); ok && !params.Has(key) {
+				params.Set(key, strVal)
 			}
 		}
 	}
+	// Derive score, penalty, and classification from HIS data.
+	// hisScore is now a bot probability (higher = more bot-like).
+	// When hisScore is absent (auto_difficulty was OFF), default to 0.0 (no suspicion).
+	hisScore := 0.0
+	if hisScoreStr != "" {
+		var parseErr error
+		hisScore, parseErr = strconv.ParseFloat(hisScoreStr, 64)
+		if parseErr != nil {
+			log.DebugPrint("hisScore parse error: %v (raw=%q)", parseErr, hisScoreStr)
+			hisScore = 0.0 // fail open on malformed data
+		}
+	}
+	// Penalty is the bot score directly: higher = worse.
+	penalty := hisScore
+
+	// Classification using configurable thresholds.
+	th := getHISThresholds(setting.Cfg.AutoDifficulty)
+	classification := "GOOD"
+	if hisScore >= th.Suspect {
+		classification = "SUSPICIOUS"
+	}
+	if hisScore >= th.Bot {
+		classification = "BOT"
+	}
+
+	params.Set("score", fmt.Sprintf("%.4f", hisScore))
+	params.Set("penalty", fmt.Sprintf("%.4f", penalty))
+	params.Set("classification", classification)
 
 	verificationDataStr := params.Encode()
 
@@ -141,9 +180,9 @@ func (vs *VerifyService) Verify(req model.VerifyRequest, ipAddress, origin strin
 	return model.VerifyResponse{
 		Algorithm:        "SHA-256",
 		APIKey:           "",
-		ID:               verifyID,
+		ID:               challengeID,
 		Payload:          serverPayloadB64,
-		Score:            0,
+		Score:            hisScore,
 		Signature:        serverSig,
 		VerificationData: verificationDataStr,
 		Verified:         true,
@@ -224,6 +263,7 @@ func (vs *VerifyService) VerifySignature(rawPayload json.RawMessage) (model.Veri
 					VerificationData: detail,
 				}, nil
 			}
+			return model.VerifySignatureResponse{}, fmt.Errorf("record server signature replay state: %w", err)
 		}
 	}
 
@@ -238,6 +278,48 @@ func (vs *VerifyService) VerifySignature(rawPayload json.RawMessage) (model.Veri
 }
 
 // --- Helper functions ---
+
+func challengeDataString(data map[string]interface{}, key string) (string, bool) {
+	if data == nil {
+		return "", false
+	}
+	value, ok := data[key]
+	if !ok {
+		return "", false
+	}
+	str, ok := value.(string)
+	return str, ok
+}
+
+func addFieldsVerificationData(params url.Values, fields map[string]string) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	if len(fields) > 50 {
+		return fmt.Errorf("too many fields")
+	}
+
+	names := make([]string, 0, len(fields))
+	for name, value := range fields {
+		if name == "" || len(name) > 100 || strings.ContainsAny(name, ",\r\n") {
+			return fmt.Errorf("invalid field name")
+		}
+		if len(value) > 4096 || strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("invalid field value")
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	values := make([]string, len(names))
+	for i, name := range names {
+		values[i] = fields[name]
+	}
+	hash := sha256.Sum256([]byte(strings.Join(values, "\n")))
+	params.Set("fields", strings.Join(names, ","))
+	params.Set("fieldsHash", hex.EncodeToString(hash[:]))
+	return nil
+}
 
 func parsePayload(raw json.RawMessage) (altcha.Payload, error) {
 	var p altcha.Payload

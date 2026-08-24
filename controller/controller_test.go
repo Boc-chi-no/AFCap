@@ -91,6 +91,11 @@ func setupTest(t *testing.T) (*gin.Engine, *store.PayloadStore) {
 			Tier2CostMultiplier: 4,
 			Tier3CostMultiplier: 8,
 			Tier4CostMultiplier: 16,
+			// Sentinel fields (disabled in tests by passing nil sentinel)
+			PenaltyTTL:         3600,
+			PenaltyMaxLevel:    4,
+			ServerLoadConnHigh: 100,
+			ServerLoadRPSHigh:  50,
 		},
 	}
 
@@ -103,8 +108,8 @@ func setupTest(t *testing.T) (*gin.Engine, *store.PayloadStore) {
 
 	router := gin.New()
 
-	challengeCtrl := NewChallengeController(cs, ps)
-	verifyCtrl := NewVerifyController(ps)
+	challengeCtrl := NewChallengeController(cs, ps, nil)
+	verifyCtrl := NewVerifyController(ps, nil)
 	verifySigCtrl := NewVerifySignatureController(ps)
 
 	router.GET("/ping", Ping)
@@ -177,6 +182,126 @@ func TestParseCustomParams(t *testing.T) {
 	}
 	if data["baz"] != "qux" {
 		t.Errorf("expected data[\"baz\"] == \"qux\", got %v", data["baz"])
+	}
+	if id, _ := data["challengeId"].(string); id == "" {
+		t.Error("expected signed data.challengeId to be non-empty")
+	}
+}
+
+func TestParseCustomParams_ReservedAndInvalidNamesAreIgnored(t *testing.T) {
+	router, _ := setupTest(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/challenge?params.challengeId=attacker&params.expire=0&params.bad.name=x&params.safe_name=ok", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+	body := parseBody(t, w)
+	data := body["parameters"].(map[string]interface{})["data"].(map[string]interface{})
+	if data["safe_name"] != "ok" {
+		t.Fatalf("safe custom parameter missing: %v", data)
+	}
+	if _, ok := data["challengeId"]; !ok {
+		t.Error("signed challengeId is missing")
+	}
+	if _, ok := data["custom.challengeId"]; ok {
+		t.Error("reserved challengeId must not replace signed challengeId")
+	}
+	if data["expire"] != "0" {
+		t.Errorf("non-conflicting expire custom field should be preserved, got %v", data["expire"])
+	}
+	if _, ok := data["bad.name"]; ok {
+		t.Error("invalid custom name must be ignored")
+	}
+	if data["challengeId"] == "attacker" || data["challengeId"] == "" {
+		t.Fatalf("server-owned signed challengeId was overwritten: %v", data["challengeId"])
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := parseTrustedProxies("127.0.0.1, 10.0.0.0/8, ::1")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+	if strings.Join(got, ",") != "127.0.0.1,10.0.0.0/8,::1" {
+		t.Fatalf("unexpected proxies: %v", got)
+	}
+	if _, err := parseTrustedProxies("not-a-proxy"); err == nil {
+		t.Fatal("invalid proxy should be rejected")
+	}
+	got, err = parseTrustedProxies("")
+	if err != nil || got != nil {
+		t.Fatalf("empty proxy list = %v, %v; want nil, nil", got, err)
+	}
+}
+
+func TestRequestLimits(t *testing.T) {
+	r := gin.New()
+	r.Use(RequestLimits())
+	r.POST("/", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
+	t.Run("body", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", maxRequestBodyBytes+1)))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want 413", w.Code)
+		}
+	})
+
+	t.Run("query count", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/?"+strings.Repeat("a=1&", maxQueryParams)+"a=1", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusRequestURITooLong {
+			t.Fatalf("status = %d, want 414", w.Code)
+		}
+	})
+}
+
+func TestValidHISPayloadLimits(t *testing.T) {
+	if !validHISPayload(&model.HISPayload{Pointer: [][]float64{{1, 2, 3}}}) {
+		t.Fatal("small HIS payload should be accepted")
+	}
+	tooWide := &model.HISPayload{Pointer: [][]float64{{1, 2, 3, 4, 5, 6, 7, 8, 9}}}
+	if validHISPayload(tooWide) {
+		t.Fatal("oversized HIS sample should be rejected")
+	}
+	tooMany := &model.HISPayload{Pointer: make([][]float64, 5001)}
+	if validHISPayload(tooMany) {
+		t.Fatal("too many HIS samples should be rejected")
+	}
+
+	malformed := []*model.HISPayload{
+		{Pointer: [][]float64{{1, 2}}},
+		{Scroll: [][]float64{{1}}},
+		{Focus: [][]float64{{1, 2, 3}}},
+		{Touch: [][]float64{{1, 2, 3, 4, 5}}},
+		{MaxTouchPoints: -1},
+		{Pointer: [][]float64{{1e300, 2, 3}}},
+	}
+	for i, payload := range malformed {
+		if validHISPayload(payload) {
+			t.Errorf("malformed HIS payload %d should be rejected", i)
+		}
+	}
+}
+
+func TestHandlePOST_RejectsMalformedHIS(t *testing.T) {
+	router, _ := setupTest(t)
+	body := "{\"his\":{\"focus\":[],\"maxTouchPoints\":0,\"pointer\":[[],[],[]],\"scroll\":[],\"touch\":[],\"time\":0}}"
+	req := httptest.NewRequest(http.MethodPost, "/v1/challenge", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400 for malformed HIS, got %d", w.Code)
+	}
+	response := parseBody(t, w)
+	if code, _ := response["code"].(string); code != "HIS_TOO_LARGE" {
+		t.Errorf("expected code %q, got %q", "HIS_TOO_LARGE", code)
 	}
 }
 
@@ -408,7 +533,7 @@ func TestNewLimiter(t *testing.T) {
 
 	r := gin.New()
 	// rate=1 token/sec, burst=1, timeout=1 ms
-	r.Use(NewLimiter(rate.Limit(1), 1, 1*time.Millisecond))
+	r.Use(NewLimiter(rate.Limit(1), 1, 1*time.Millisecond, nil))
 	r.GET("/limited", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
@@ -691,10 +816,8 @@ func TestParseCustomParams_EdgeCases(t *testing.T) {
 		params := body["parameters"].(map[string]interface{})
 		data, _ := params["data"].(map[string]interface{})
 
-		if data != nil {
-			if _, exists := data["other"]; exists {
-				t.Error("non-params query param should not appear in data")
-			}
+		if _, exists := data["other"]; exists {
+			t.Error("non-params query param should not appear in data")
 		}
 		if data == nil || data["keep"] != "yes" {
 			t.Error("params.keep should appear in data as 'keep'")
@@ -756,7 +879,7 @@ func TestNewLimiter_UnregisteredPath(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	r := gin.New()
-	r.Use(NewLimiter(rate.Limit(1), 1, 1*time.Millisecond))
+	r.Use(NewLimiter(rate.Limit(1), 1, 1*time.Millisecond, nil))
 	r.GET("/registered", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})

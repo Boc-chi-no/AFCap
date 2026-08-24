@@ -5,9 +5,29 @@ Built with Go, Gin, and BadgerDB, it delivers a high-performance and lightweight
 
 It provides ALTCHA-compatible APIs that enable users to generate Proof-of-Work (PoW) challenges, verify client submissions, and validate server signatures. Additionally, the application uses request rate limiting and optional CORS configuration to improve the security and stability of the system. A math-based image captcha can also be enabled for higher-difficulty challenges.
 
+The application features a built-in multi-signal risk assessment engine that combines IP request frequency tracking, browser header analysis, IP penalty persistence, server load monitoring, and HIS (Human Interaction Signature) behavioral scoring to dynamically adjust PoW difficulty and captcha requirements. This provides defense-in-depth against automated bots and script-based abuse without relying on third-party services.
+
 The application features a clean API surface with four core endpoints covering challenge generation, client verification, and server-side signature validation. Furthermore, the application is built using Docker technology, allowing for quick start-up and improving portability and scalability.
 
 AFCap Sentinel is an efficient, secure, and user-friendly application that can be used as a drop-in captcha sentinel for web forms and APIs.
+
+## Playground
+
+AFCap Sentinel provides an interactive web interface at `/` for live demonstration, testing widget options, and generating integration code templates.
+
+Whether an image captcha is triggered and how the PoW difficulty scales are dynamically evaluated by the risk engine based on request frequency, HIS (Human Interaction Signature) behavioral scoring, IP penalties, and server load (or forced manually via parameters).
+
+### Standard PoW (No Captcha)
+PoW challenge generation and background verification under normal risk:
+
+![Standard PoW Demo](.github/playground-pow-demo.gif)
+
+### Image Captcha Challenge
+Verification flow when high risk or manual difficulty escalation triggers a math-based image captcha:
+
+![Image Captcha Demo](.github/playground-captcha-demo.gif)
+
+---
 
 ## Run with docker
 
@@ -22,9 +42,9 @@ This application supports containerized deployment using Docker. The build and r
    ```
 3. Start the service:
    ```bash
-   docker-compose up --build -d
+   docker compose up --build -d
    ```
-   *(Subsequent restarts can be done faster without `--build` using `docker-compose up -d`)*
+   *(Subsequent restarts can be done faster without `--build` using `docker compose up -d`)*
 
 If you do not have Docker installed, please download and install it from the [Official Docker Website](https://www.docker.com/).
 
@@ -70,7 +90,7 @@ Please refer to the [Configuration & Environment Variables](#configuration--envi
 |   └── HTTP request handlers and route registration (Gin controllers).
 |
 ├── /service/
-|   └── Business logic layer (captcha generation, challenge creation, verification).
+|   └── Business logic layer (captcha generation, challenge creation, verification...).
 |
 ├── /model/
 |   └── Data structures and configuration models.
@@ -102,70 +122,81 @@ Below is the complete reference of settings organized by configuration sections:
 
 ### `[log]` - Logging Settings
 
-| INI Key | Docker Env Variable | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `DEBUG` | `AFCAP_DEBUG` | `false` | Enable verbose debug logs (`true` or `false`). |
+| INI Key | Docker Env Variable | Default | Description                                    |
+|:--------|:--------------------|:--------|:-----------------------------------------------|
+| `DEBUG` | `AFCAP_DEBUG`       | `false` | Enable verbose debug logs (`true` or `false`). |
 
 ### `[altcha]` - ALTCHA Settings
 
-| INI Key | Docker Env Variable | Default / Example | Description |
-| :--- | :--- | :--- | :--- |
-| `HMAC_SECRET` | `AFCAP_HMAC_SECRET` | *(Auto-generated)* | Cryptographic secret for signing/verifying PoW challenges. **Must be a secure random string in production.** |
-| `HMAC_KEY_SECRET` | `AFCAP_HMAC_KEY_SECRET` | *(Auto-generated)* | Secondary cryptographic key secret for internal operations. **Must be secure.** |
-| `ALGORITHM` | `AFCAP_ALGORITHM` | `PBKDF2/SHA-256` | The algorithm used for Proof-of-Work (PoW) computation (e.g., `PBKDF2/SHA-256`, `SHA-256`, `scrypt`, `argon2id`). |
-| `COST` | `AFCAP_COST` | `2000` | Complexity/difficulty of the puzzle (number of iterations). Higher means harder for clients. |
-| `KEY_LENGTH` | `AFCAP_KEY_LENGTH` | `32` | Length of the generated random key in bytes. |
-| `EXPIRES_IN` | `AFCAP_EXPIRES_IN` | `120` | Expiration time of the challenge in seconds. |
+| INI Key           | Docker Env Variable     | Default / Example  | Description                                                                                                       |
+|:------------------|:------------------------|:-------------------|:------------------------------------------------------------------------------------------------------------------|
+| `HMAC_SECRET`     | `AFCAP_HMAC_SECRET`     | *(Auto-generated)* | Cryptographic secret for signing/verifying PoW challenges. **Must be a secure random string in production.**      |
+| `HMAC_KEY_SECRET` | `AFCAP_HMAC_KEY_SECRET` | *(Auto-generated)* | Secondary cryptographic key secret for internal operations. **Must be secure.**                                   |
+| `ALGORITHM`       | `AFCAP_ALGORITHM`       | `PBKDF2/SHA-256`   | The algorithm used for Proof-of-Work (PoW) computation (e.g., `PBKDF2/SHA-256`, `SHA-256`, `scrypt`, `argon2id`). |
+| `COST`            | `AFCAP_COST`            | `2000`             | Complexity/difficulty of the puzzle (number of iterations). Higher means harder for clients.                      |
+| `KEY_LENGTH`      | `AFCAP_KEY_LENGTH`      | `32`               | Length of the generated random key in bytes.                                                                      |
+| `EXPIRES_IN`      | `AFCAP_EXPIRES_IN`      | `120`              | Expiration time of the challenge in seconds.                                                                      |
 
 ### `[http]` - HTTP Server Settings
 
-| INI Key | Docker Env Variable | Default / Example | Description |
-| :--- | :--- | :--- | :--- |
-| `LISTEN` | `AFCAP_LISTEN` | `0.0.0.0:3322` | The address and port the server binds to. |
-| `BASE_HOST` | `AFCAP_BASE_HOST` | *(Empty)* | Base host domain (e.g. `www.example.com:3322`). Used to construct absolute URLs in responses. |
-| `BASE_PATH` | `AFCAP_BASE_PATH` | `/` | Base URL path prefix for the AFCap Sentinel API. |
-| `DISABLE_STATIC_FILES_DIR_EMBED` | `AFCAP_DISABLE_STATIC_FILES_DIR_EMBED` | `false` | Disable serving UI files from the embedded statik filesystem (`true`/`false`). |
-| `STATIC_FILES_DIR_URI` | `AFCAP_STATIC_FILES_DIR_URI` | `./static/ui` | Path to the external static files directory (only used when `DISABLE_STATIC_FILES_DIR_EMBED` is `true`). |
-| `LOOSE_CORS` | `AFCAP_LOOSE_CORS` | `false` | Relax CORS policies to allow access from any origin (`true`/`false`). |
+| INI Key                          | Docker Env Variable                    | Default / Example | Description                                                                                              |
+|:---------------------------------|:---------------------------------------|:------------------|:---------------------------------------------------------------------------------------------------------|
+| `LISTEN`                         | `AFCAP_LISTEN`                         | `0.0.0.0:3322`    | The address and port the server binds to.                                                                |
+| `BASE_HOST`                      | `AFCAP_BASE_HOST`                      | *(Empty)*         | Base host domain (e.g. `www.example.com:3322`). Used to construct absolute URLs in responses.            |
+| `BASE_PATH`                      | `AFCAP_BASE_PATH`                      | `/`               | Base URL path prefix for the AFCap Sentinel API.                                                         |
+| `TRUSTED_PROXIES`                | `AFCAP_TRUSTED_PROXIES`                | `127.0.0.1,::1`   | Comma-separated reverse-proxy IPs/CIDRs trusted for forwarded client IPs. Empty trusts none.             |
+| `DISABLE_STATIC_FILES_DIR_EMBED` | `AFCAP_DISABLE_STATIC_FILES_DIR_EMBED` | `false`           | Disable serving UI files from the embedded statik filesystem (`true`/`false`).                           |
+| `STATIC_FILES_DIR_URI`           | `AFCAP_STATIC_FILES_DIR_URI`           | `./static/ui`     | Path to the external static files directory (only used when `DISABLE_STATIC_FILES_DIR_EMBED` is `true`). |
+| `LOOSE_CORS`                     | `AFCAP_LOOSE_CORS`                     | `false`           | Relax CORS policies to allow access from any origin (`true`/`false`).                                    |
 
 ### `[http_limiter]` - HTTP Rate Limiter Settings
 
-| INI Key | Docker Env Variable | Default / Example | Description |
-| :--- | :--- | :--- | :--- |
-| `ENABLE_LIMITER` | `AFCAP_ENABLE_LIMITER` | `true` | Enable client request rate limiting (`true`/`false`). |
-| `LIMIT_RATE` | `AFCAP_LIMIT_RATE` | `3` | Maximum requests per second per IP client. |
-| `LIMIT_BURST` | `AFCAP_LIMIT_BURST` | `3` | Maximum concurrent request burst capacity. |
-| `TIMEOUT` | `AFCAP_TIMEOUT` | `500` | Request timeout limit in milliseconds. |
+| INI Key          | Docker Env Variable    | Default / Example | Description                                           |
+|:-----------------|:-----------------------|:------------------|:------------------------------------------------------|
+| `ENABLE_LIMITER` | `AFCAP_ENABLE_LIMITER` | `true`            | Enable client request rate limiting (`true`/`false`). |
+| `LIMIT_RATE`     | `AFCAP_LIMIT_RATE`     | `3`               | Maximum requests per second per IP client.            |
+| `LIMIT_BURST`    | `AFCAP_LIMIT_BURST`    | `3`               | Maximum concurrent request burst capacity.            |
+| `TIMEOUT`        | `AFCAP_TIMEOUT`        | `500`             | Request timeout limit in milliseconds.                |
 
 ### `[badgerdb]` - BadgerDB Database Settings
 
-| INI Key | Docker Env Variable | Default / Example | Description |
-| :--- | :--- | :--- | :--- |
-| `WITH_IN_MEMORY` | `AFCAP_WITH_IN_MEMORY` | `false` | Use memory-only mode for database operations (fast, but no persistence). |
-| `PATH` | `AFCAP_DB_PATH` | `./db-data/` | Disk path where BadgerDB stores key-value data (used if `WITH_IN_MEMORY` is `false`). |
+| INI Key          | Docker Env Variable    | Default / Example | Description                                                                           |
+|:-----------------|:-----------------------|:------------------|:--------------------------------------------------------------------------------------|
+| `WITH_IN_MEMORY` | `AFCAP_WITH_IN_MEMORY` | `false`           | Use memory-only mode for database operations (fast, but no persistence).              |
+| `PATH`           | `AFCAP_DB_PATH`        | `./db-data/`      | Disk path where BadgerDB stores key-value data (used if `WITH_IN_MEMORY` is `false`). |
 
 ### `[auto_difficulty]` - Auto Difficulty Settings
 
-Automatically adjusts PoW complexity and captcha requirements dynamically based on IP request frequency. Only POST `/v1/challenge` requests are tracked.
+Automatically adjusts PoW complexity and captcha requirements dynamically based on multiple risk signals. The `ENABLED` flag controls both the IP-frequency-based auto difficulty and the multi-signal risk assessment.
 
 No image captcha is required when the short window request count is $\le$ `WINDOW_SHORT_LIMIT` **and** the long window request count is $\le$ `WINDOW_LONG_LIMIT`. Once either limit is exceeded, a math-based captcha challenge is included in the response.
 
-| INI Key | Docker Env Variable | Default / Example | Description |
-| :--- | :--- | :--- | :--- |
-| `ENABLED` | `AFCAP_AUTO_DIFFICULTY_ENABLED` | `true` | Enable auto difficulty adjustment. If disabled, captcha is only triggered via query param `params.difficulty=high`. |
-| `WINDOW_SHORT` | `AFCAP_WINDOW_SHORT` | `60` | Short time window (seconds). |
-| `WINDOW_SHORT_LIMIT` | `AFCAP_WINDOW_SHORT_LIMIT` | `2` | Max requests allowed in the short window before requiring captcha. |
-| `WINDOW_LONG` | `AFCAP_WINDOW_LONG` | `3600` | Long time window (seconds). |
-| `WINDOW_LONG_LIMIT` | `AFCAP_WINDOW_LONG_LIMIT` | `14` | Max requests allowed in the long window before requiring captcha. |
-| `TIER_1_THRESHOLD` | `AFCAP_TIER_1_THRESHOLD` | `5` | Request count threshold in long window to escalate to Tier 1. |
-| `TIER_2_THRESHOLD` | `AFCAP_TIER_2_THRESHOLD` | `14` | Request count threshold in long window to escalate to Tier 2. |
-| `TIER_3_THRESHOLD` | `AFCAP_TIER_3_THRESHOLD` | `30` | Request count threshold in long window to escalate to Tier 3. |
-| `TIER_4_THRESHOLD` | `AFCAP_TIER_4_THRESHOLD` | `60` | Request count threshold in long window to escalate to Tier 4. |
-| `TIER_0_COST_MULTIPLIER` | `AFCAP_TIER_0_COST_MULTIPLIER` | `1` | Cost multiplier for Tier 0. |
-| `TIER_1_COST_MULTIPLIER` | `AFCAP_TIER_1_COST_MULTIPLIER` | `2` | Cost multiplier for Tier 1. |
-| `TIER_2_COST_MULTIPLIER` | `AFCAP_TIER_2_COST_MULTIPLIER` | `4` | Cost multiplier for Tier 2. |
-| `TIER_3_COST_MULTIPLIER` | `AFCAP_TIER_3_COST_MULTIPLIER` | `8` | Cost multiplier for Tier 3. |
-| `TIER_4_COST_MULTIPLIER` | `AFCAP_TIER_4_COST_MULTIPLIER` | `16` | Cost multiplier for Tier 4 (makes PoW 16x harder at highest tier). |
+| INI Key                  | Docker Env Variable             | Default / Example | Description                                                                                                                                  |
+|:-------------------------|:--------------------------------|:------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|
+| `ENABLED`                | `AFCAP_AUTO_DIFFICULTY_ENABLED` | `true`            | Enable auto difficulty and risk assessment. If disabled, captcha is only triggered via query param `params.difficulty=high`.                 |
+| `HEADER_CHECK`           | `AFCAP_HEADER_CHECK`            | `true`            | Enable Sentinel browser header risk analysis. Set `false` behind reverse proxies that strip headers. Does not record IP penalties.           |
+| `IP_PENALTY`             | `AFCAP_IP_PENALTY`              | `true`            | Enable Sentinel IP penalty persistence to BadgerDB. Set `false` to disable penalty accumulation. Both toggles default to `true` when absent. |
+| `PENALTY_TTL`            | `AFCAP_PENALTY_TTL`             | `3600`            | How long a penalty record persists in seconds before automatic expiry.                                                                       |
+| `PENALTY_MAX_LEVEL`      | `AFCAP_PENALTY_MAX_LEVEL`       | `4`               | Maximum penalty level an IP can accumulate (caps tier escalation).                                                                           |
+| `HIS_MODE`               | `AFCAP_HIS_MODE`                | `enforce`         | HIS scoring mode: `enforce` (apply scoring to difficulty/captcha decisions) or `monitor` (log scores only, no enforcement).                  |
+| `HIS_SUSPECT_THRESHOLD`  | `AFCAP_HIS_SUSPECT_THRESHOLD`   | `0.65`            | HIS score (0–1, higher = more bot-like) at or above which the request is classified as `SUSPICIOUS`.                                         |
+| `HIS_BOT_THRESHOLD`      | `AFCAP_HIS_BOT_THRESHOLD`       | `0.75`            | HIS score at or above which the request is classified as `BOT`.                                                                              |
+| `HIS_CAPTCHA_THRESHOLD`  | `AFCAP_HIS_CAPTCHA_THRESHOLD`   | `0.55`            | HIS score at or above which an image captcha challenge is required.                                                                          |
+| `WINDOW_SHORT`           | `AFCAP_WINDOW_SHORT`            | `60`              | Short time window (seconds).                                                                                                                 |
+| `WINDOW_SHORT_LIMIT`     | `AFCAP_WINDOW_SHORT_LIMIT`      | `4`               | Max requests allowed in the short window before requiring captcha.                                                                           |
+| `WINDOW_LONG`            | `AFCAP_WINDOW_LONG`             | `3600`            | Long time window (seconds).                                                                                                                  |
+| `WINDOW_LONG_LIMIT`      | `AFCAP_WINDOW_LONG_LIMIT`       | `14`              | Max requests allowed in the long window before requiring captcha.                                                                            |
+| `TIER_1_THRESHOLD`       | `AFCAP_TIER_1_THRESHOLD`        | `5`               | Request count threshold in long window to escalate to Tier 1.                                                                                |
+| `TIER_2_THRESHOLD`       | `AFCAP_TIER_2_THRESHOLD`        | `14`              | Request count threshold in long window to escalate to Tier 2.                                                                                |
+| `TIER_3_THRESHOLD`       | `AFCAP_TIER_3_THRESHOLD`        | `30`              | Request count threshold in long window to escalate to Tier 3.                                                                                |
+| `TIER_4_THRESHOLD`       | `AFCAP_TIER_4_THRESHOLD`        | `60`              | Request count threshold in long window to escalate to Tier 4.                                                                                |
+| `TIER_0_COST_MULTIPLIER` | `AFCAP_TIER_0_COST_MULTIPLIER`  | `1`               | Cost multiplier for Tier 0.                                                                                                                  |
+| `TIER_1_COST_MULTIPLIER` | `AFCAP_TIER_1_COST_MULTIPLIER`  | `2`               | Cost multiplier for Tier 1.                                                                                                                  |
+| `TIER_2_COST_MULTIPLIER` | `AFCAP_TIER_2_COST_MULTIPLIER`  | `4`               | Cost multiplier for Tier 2.                                                                                                                  |
+| `TIER_3_COST_MULTIPLIER` | `AFCAP_TIER_3_COST_MULTIPLIER`  | `8`               | Cost multiplier for Tier 3.                                                                                                                  |
+| `TIER_4_COST_MULTIPLIER` | `AFCAP_TIER_4_COST_MULTIPLIER`  | `16`              | Cost multiplier for Tier 4 (makes PoW 16x harder at highest tier).                                                                           |
+| `SERVER_LOAD_CONN_HIGH`  | `AFCAP_SERVER_LOAD_CONN_HIGH`   | `100`             | Active connections threshold — above this, difficulty is bumped +1 for all IPs.                                                              |
+| `SERVER_LOAD_RPS_HIGH`   | `AFCAP_SERVER_LOAD_RPS_HIGH`    | `50`              | Requests-per-second threshold — above this, difficulty is bumped +1 for all IPs.                                                             |
 
 ## API Instructions
 ### Ping
@@ -195,7 +226,7 @@ Custom parameters limitations:
 - Maximum 20 characters for each parameter name
 - Maximum 100 characters for each parameter value
 
-When auto difficulty is enabled, the PoW cost and captcha requirement are determined automatically based on the requesting IP's frequency. The `level` field (0–4) indicates the current difficulty tier. When disabled, `params.difficulty=high` triggers a math-based image captcha and uses `TIER_2` as the minimum difficulty floor; if the IP's request frequency exceeds `TIER_3_THRESHOLD` or `TIER_4_THRESHOLD`, the difficulty still escalates to higher tiers accordingly.
+When auto difficulty is enabled, the PoW cost and captcha requirement are determined by the **maximum** risk level across all signals: IP request frequency, browser header analysis, accumulated IP penalties, and current server load. The `level` field (0–4) indicates the current difficulty tier. When disabled, `params.difficulty=high` triggers a math-based image captcha and uses `TIER_2` as the minimum difficulty floor; if the IP's request frequency exceeds `TIER_3_THRESHOLD` or `TIER_4_THRESHOLD`, the difficulty still escalates to higher tiers accordingly.
 
 The API will return the following:
 ```json5
